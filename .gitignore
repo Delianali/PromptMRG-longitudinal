@@ -1,0 +1,28 @@
+# 1. 默认忽略所有文件和目录
+*
+
+# 2. 放行需要上传的目录（后续要新增目录时，按同样格式添加即可）
+!/configs/
+!/configs/**/
+!/dataset/
+!/dataset/**/
+!/models/
+!/models/**/
+!/modules/
+!/modules/**/
+!/pycocoevalcap/
+!/pycocoevalcap/**/
+
+# 3. 放行指定类型的文件（后续要新增类型时，在此添加 !*.后缀）
+!*.py
+!*.sh
+!*.json
+!*.yaml
+!*.yml
+!*.md
+!*.txt
+!LICENSE
+!.gitignore
+
+# 4. 明确排除缓存目录（防止被上面的目录规则放行）
+**/__pycache__/
