@@ -7,6 +7,7 @@ from modules.metrics import compute_scores
 from modules.trainer import Trainer
 from models.blip import blip_decoder
 from models.rad_dino_visual import add_visual_backbone_args, resolve_visual_backbone_config
+from models.disease_query import add_disease_query_args, resolve_disease_query_config
 import torch.distributed as dist
 from dataset import create_dataset 
 from dataset import create_sampler 
@@ -48,6 +49,19 @@ def parse_agrs():
     parser.add_argument('--init_lr', type=float, default=5e-5, help='.')
     parser.add_argument('--min_lr', type=float, default=5e-6, help='.')
     parser.add_argument('--warmup_lr', type=float, default=5e-7, help='.')
+    parser.add_argument('--cross_attn_lr_mult', type=float, default=1.0, help='Learning rate multiplier for decoder crossattention parameters.')
+    parser.add_argument('--cross_attn_min_lr', type=float, default=None, help='Optional cosine-decay min_lr for crossattention parameters; defaults to --min_lr.')
+    parser.add_argument('--cross_attn_sparse_type', type=str, default='softmax', choices=['softmax', 'entmax15'], help='Cross-attention normalization type.')
+    parser.add_argument('--cross_attn_learnable_temp', action='store_true', default=False, help='Enable learnable per-head temperature for cross-attention.')
+    parser.add_argument('--cross_attn_gate_type', type=str, default='none', choices=['none', 'head', 'channel'], help='Adaptive residual gating type for cross-attention.')
+    parser.add_argument('--cross_attn_gate_scale', type=float, default=2.0, help='Upper bound scale for sigmoid residual gate.')
+    parser.add_argument('--cross_attn_v2_layers', type=str, default='all', help='Comma-separated decoder layer indices for v2 cross-attention, or "all".')
+    parser.add_argument('--cross_norm_gate', action='store_true', default=False, help='Enable normalized gated fusion for decoder cross-attention.')
+    parser.add_argument('--cross_norm_gate_min', type=float, default=0.05, help='Lower bound for cross_norm_gate.')
+    parser.add_argument('--cross_norm_gate_max', type=float, default=0.50, help='Upper bound for cross_norm_gate.')
+    parser.add_argument('--cross_norm_gate_init', type=float, default=0.10, help='Initial value for cross_norm_gate.')
+    parser.add_argument('--cross_norm_gate_lr_mult', type=float, default=10.0, help='Learning rate multiplier for cross_norm_gate scalars.')
+    parser.add_argument('--cross_norm_gate_layers', type=str, default='all', help='Comma-separated decoder layer indices for cross_norm_gate, or "all".')
     parser.add_argument('--weight_decay', type=float, default=0.05, help='the weight decay.')
     parser.add_argument('--warmup_steps', type=int, default=2000, help='.')
 
@@ -62,7 +76,12 @@ def parse_agrs():
     parser.add_argument('--clip_k', type=int, default=21, help='Number of retrieved reports from database.')
     parser.add_argument('--retrieval_source', type=str, default='clip', choices=['clip', 'medclip'], help='Retrieval feature source for clip_memory: clip (default PromptMRG) or medclip.')
     parser.add_argument('--clip_features_path', type=str, default=None, help='Optional override path to retrieval text features; defaults based on --retrieval_source.')
+    parser.add_argument('--pred_prompt_start_epoch', type=int, default=0, help='1-based epoch from which to feed classifier-predicted discrete prompt tokens into the decoder during training (<=0 disables).')
+    parser.add_argument('--cf_margin_weight', type=float, default=0.0, help='Weight of counterfactual image-swap margin loss (<=0 disables).')
+    parser.add_argument('--cf_margin', type=float, default=0.5, help='Hinge margin in nats for (NLL_fake - NLL_real).')
+    parser.add_argument('--cf_token_scope', type=str, default='laterality_disease', choices=['laterality', 'laterality_disease', 'all_body'], help='Body token subset for counterfactual margin loss.')
     add_visual_backbone_args(parser)
+    add_disease_query_args(parser)
 
     args = parser.parse_args()
     return args
@@ -71,6 +90,7 @@ def main():
     # parse arguments
     args = parse_agrs()
     visual_cfg = resolve_visual_backbone_config(args)
+    disease_query_cfg = resolve_disease_query_config(args)
 
     utils.init_distributed_mode(args) # from blip
     device = torch.device(args.device)
@@ -115,11 +135,11 @@ def main():
     # build model architecture
     labels_temp = ['[BLA]'] * 18 # for calculate length only
     prompt_temp = ' '.join(labels_temp)+' '
-    model = blip_decoder(args, tokenizer, image_size=args.image_size, prompt=prompt_temp, visual_cfg=visual_cfg)
+    model = blip_decoder(args, tokenizer, image_size=args.image_size, prompt=prompt_temp, visual_cfg=visual_cfg, disease_query_cfg=disease_query_cfg)
     if args.load_pretrained:
         state_dict = torch.load(args.load_pretrained, map_location="cpu")
         msg = model.load_state_dict(state_dict, strict=False)
-        print("load checkpoint from {}".format(args.load_pretrained))
+        print("load checkpoint from {}: {}".format(args.load_pretrained, msg))
 
     # get function handles of loss and metrics
     criterion_cls = nn.CrossEntropyLoss()
@@ -135,6 +155,63 @@ def main():
         os.makedirs(args.save_dir, exist_ok=True)
         with open(os.path.join(args.save_dir, "visual_backbone_config.json"), "w", encoding="utf-8") as f:
             json.dump({"visual_backbone": visual_cfg}, f, indent=2)
+    if disease_query_cfg["enabled"] and utils.is_main_process():
+        os.makedirs(args.save_dir, exist_ok=True)
+        with open(os.path.join(args.save_dir, "disease_query_config.json"), "w", encoding="utf-8") as f:
+            json.dump({"disease_query": disease_query_cfg}, f, indent=2)
+    if args.pred_prompt_start_epoch > 0 and utils.is_main_process():
+        os.makedirs(args.save_dir, exist_ok=True)
+        with open(os.path.join(args.save_dir, "pred_prompt_config.json"), "w", encoding="utf-8") as f:
+            json.dump({"pred_prompt_start_epoch": int(args.pred_prompt_start_epoch)}, f, indent=2)
+    decoder_v2_enabled = (
+        args.cross_attn_sparse_type != "softmax"
+        or args.cross_attn_learnable_temp
+        or args.cross_attn_gate_type != "none"
+    )
+    if decoder_v2_enabled and utils.is_main_process():
+        os.makedirs(args.save_dir, exist_ok=True)
+        with open(os.path.join(args.save_dir, "decoder_v2_config.json"), "w", encoding="utf-8") as f:
+            json.dump(
+                {
+                    "cross_attn_lr_mult": float(args.cross_attn_lr_mult),
+                    "cross_attn_sparse_type": args.cross_attn_sparse_type,
+                    "cross_attn_learnable_temp": bool(args.cross_attn_learnable_temp),
+                    "cross_attn_gate_type": args.cross_attn_gate_type,
+                    "cross_attn_gate_scale": float(args.cross_attn_gate_scale),
+                    "cross_attn_v2_layers": args.cross_attn_v2_layers,
+                },
+                f,
+                indent=2,
+            )
+    if args.cross_norm_gate and utils.is_main_process():
+        os.makedirs(args.save_dir, exist_ok=True)
+        with open(os.path.join(args.save_dir, "cross_norm_gate_config.json"), "w", encoding="utf-8") as f:
+            json.dump(
+                {
+                    "cross_norm_gate": True,
+                    "cross_norm_gate_min": float(args.cross_norm_gate_min),
+                    "cross_norm_gate_max": float(args.cross_norm_gate_max),
+                    "cross_norm_gate_init": float(args.cross_norm_gate_init),
+                    "cross_norm_gate_lr_mult": float(args.cross_norm_gate_lr_mult),
+                    "cross_norm_gate_layers": args.cross_norm_gate_layers,
+                    "cross_attn_lr_mult": float(args.cross_attn_lr_mult),
+                },
+                f,
+                indent=2,
+            )
+    if args.cf_margin_weight > 0 and utils.is_main_process():
+        os.makedirs(args.save_dir, exist_ok=True)
+        with open(os.path.join(args.save_dir, "cf_margin_config.json"), "w", encoding="utf-8") as f:
+            json.dump(
+                {
+                    "cf_margin_weight": float(args.cf_margin_weight),
+                    "cf_margin": float(args.cf_margin),
+                    "cf_token_scope": str(args.cf_token_scope),
+                    "load_pretrained": args.load_pretrained,
+                },
+                f,
+                indent=2,
+            )
 
     max_grad_norm = visual_cfg["max_grad_norm"] if visual_cfg["enabled"] else args.max_grad_norm
     # build trainer and start to train

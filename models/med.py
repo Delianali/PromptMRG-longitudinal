@@ -49,6 +49,59 @@ from transformers.models.bert.configuration_bert import BertConfig
 logger = logging.get_logger(__name__)
 
 
+class Entmax15Function(torch.autograd.Function):
+    """Differentiable 1.5-entmax activation along a specified dimension."""
+
+    @staticmethod
+    def forward(ctx, input, dim=-1):
+        work_dtype = torch.float64 if input.dtype == torch.float64 else torch.float32
+        x = input.to(work_dtype).clamp(min=-1e4)
+        z = 0.5 * x
+        z = z - z.max(dim=dim, keepdim=True).values
+
+        z_sorted, _ = torch.sort(z, dim=dim, descending=True)
+        cumsum = z_sorted.cumsum(dim=dim)
+        cumsum_sq = (z_sorted * z_sorted).cumsum(dim=dim)
+
+        rho_shape = [1] * z.ndim
+        rho_shape[dim] = z.size(dim)
+        rho = torch.arange(1, z.size(dim) + 1, device=z.device, dtype=work_dtype).view(*rho_shape)
+
+        mean = cumsum / rho
+        var = (cumsum_sq / rho) - mean * mean
+        delta = (1.0 / rho) - var
+        tau_k = mean - torch.sqrt(delta.clamp(min=0.0))
+
+        support = (delta >= 0.0) & (z_sorted > tau_k)
+        k = support.sum(dim=dim, keepdim=True).clamp(min=1)
+        tau = tau_k.gather(dim, k - 1)
+
+        p = (z - tau).clamp(min=0.0)
+        p = p * p
+        p_sum = p.sum(dim=dim, keepdim=True)
+        p = p / p_sum.clamp(min=1e-12)
+
+        ctx.save_for_backward(p)
+        ctx.dim = dim
+        return p.to(input.dtype)
+
+    @staticmethod
+    def backward(ctx, grad_output):
+        (p,) = ctx.saved_tensors
+        dim = ctx.dim
+        work_dtype = p.dtype
+        s = torch.sqrt(p.clamp(min=0.0))
+        g = grad_output.to(work_dtype)
+        gppr = (s * g).sum(dim=dim, keepdim=True) / s.sum(dim=dim, keepdim=True).clamp(min=1e-12)
+        grad_input = s * (g - gppr)
+        return grad_input.to(grad_output.dtype), None
+
+
+def entmax15(input, dim=-1):
+    """Apply 1.5-entmax along `dim`."""
+    return Entmax15Function.apply(input, dim)
+
+
 class BertEmbeddings(nn.Module):
     """Construct the embeddings from word and position embeddings."""
 
@@ -95,9 +148,10 @@ class BertEmbeddings(nn.Module):
 
 
 class BertSelfAttention(nn.Module):
-    def __init__(self, config, is_cross_attention):
+    def __init__(self, config, is_cross_attention, layer_num=None):
         super().__init__()
         self.config = config
+        self.layer_num = layer_num
         if config.hidden_size % config.num_attention_heads != 0 and not hasattr(config, "embedding_size"):
             raise ValueError(
                 "The hidden size (%d) is not a multiple of the number of attention "
@@ -121,7 +175,38 @@ class BertSelfAttention(nn.Module):
         if self.position_embedding_type == "relative_key" or self.position_embedding_type == "relative_key_query":
             self.max_position_embeddings = config.max_position_embeddings
             self.distance_embedding = nn.Embedding(2 * config.max_position_embeddings - 1, self.attention_head_size)
-        self.save_attention = False   
+        self.save_attention = False
+
+        v2_layers = getattr(config, "cross_attn_v2_layers", None)
+        layer_enabled = is_cross_attention and (v2_layers is None or (layer_num is not None and layer_num in v2_layers))
+        self.cross_attn_sparse_type = (
+            str(getattr(config, "cross_attn_sparse_type", "softmax")).lower()
+            if layer_enabled
+            else "softmax"
+        )
+        self.cross_attn_learnable_temp = (
+            bool(getattr(config, "cross_attn_learnable_temp", False)) and layer_enabled
+        )
+        self.cross_attn_gate_type = (
+            str(getattr(config, "cross_attn_gate_type", "none")).lower()
+            if layer_enabled
+            else "none"
+        )
+        self.cross_attn_gate_scale = float(getattr(config, "cross_attn_gate_scale", 2.0))
+        self.last_gate_values = None
+
+        if self.cross_attn_learnable_temp:
+            self.cross_attn_log_temp = nn.Parameter(torch.zeros(self.num_attention_heads))
+        if self.cross_attn_gate_type == "head":
+            self.cross_attn_gate = nn.Linear(2 * config.hidden_size, self.num_attention_heads)
+            nn.init.zeros_(self.cross_attn_gate.weight)
+            nn.init.zeros_(self.cross_attn_gate.bias)
+        elif self.cross_attn_gate_type == "channel":
+            self.cross_attn_gate = nn.Linear(2 * config.hidden_size, self.all_head_size)
+            nn.init.zeros_(self.cross_attn_gate.weight)
+            nn.init.zeros_(self.cross_attn_gate.bias)
+        elif self.cross_attn_gate_type != "none":
+            raise ValueError(f"Unsupported cross_attn_gate_type: {self.cross_attn_gate_type}")
             
     def save_attn_gradients(self, attn_gradients):
         self.attn_gradients = attn_gradients
@@ -149,6 +234,7 @@ class BertSelfAttention(nn.Module):
         encoder_attention_mask=None,
         past_key_value=None,
         output_attentions=False,
+        cross_attn_prompt_bias=None,
     ):
         mixed_query_layer = self.query(hidden_states)
 
@@ -194,12 +280,34 @@ class BertSelfAttention(nn.Module):
                 attention_scores = attention_scores + relative_position_scores_query + relative_position_scores_key
 
         attention_scores = attention_scores / math.sqrt(self.attention_head_size)
+        if is_cross_attention and self.cross_attn_learnable_temp:
+            temp = torch.exp(self.cross_attn_log_temp.clamp(-2.0, 2.0)).to(
+                dtype=attention_scores.dtype,
+                device=attention_scores.device,
+            )
+            attention_scores = attention_scores / temp.view(1, self.num_attention_heads, 1, 1)
+
         if attention_mask is not None:
             # Apply the attention mask is (precomputed for all layers in BertModel forward() function)
             attention_scores = attention_scores + attention_mask
 
+        if is_cross_attention and cross_attn_prompt_bias is not None:
+            n_prompt = cross_attn_prompt_bias.size(2)
+            if attention_scores.size(2) >= 1 + n_prompt:
+                bias = cross_attn_prompt_bias.to(
+                    dtype=attention_scores.dtype,
+                    device=attention_scores.device,
+                )
+                attention_scores = attention_scores.clone()
+                attention_scores[:, :, 1 : 1 + n_prompt, : bias.size(3)] = (
+                    attention_scores[:, :, 1 : 1 + n_prompt, : bias.size(3)] + bias
+                )
+
         # Normalize the attention scores to probabilities.
-        attention_probs = nn.Softmax(dim=-1)(attention_scores)
+        if is_cross_attention and self.cross_attn_sparse_type == "entmax15":
+            attention_probs = entmax15(attention_scores, dim=-1)
+        else:
+            attention_probs = nn.Softmax(dim=-1)(attention_scores)
         
         if is_cross_attention and self.save_attention:
             self.save_attention_map(attention_probs)
@@ -217,7 +325,19 @@ class BertSelfAttention(nn.Module):
 
         context_layer = context_layer.permute(0, 2, 1, 3).contiguous()
         new_context_layer_shape = context_layer.size()[:-2] + (self.all_head_size,)
-        context_layer = context_layer.view(*new_context_layer_shape)
+        context_flat = context_layer.view(*new_context_layer_shape)
+
+        if is_cross_attention and self.cross_attn_gate_type != "none":
+            gate_in = torch.cat([hidden_states, context_flat], dim=-1)
+            gate = self.cross_attn_gate_scale * torch.sigmoid(self.cross_attn_gate(gate_in))
+            if self.save_attention:
+                self.last_gate_values = gate.detach()
+            if self.cross_attn_gate_type == "head":
+                context_layer = (context_layer * gate.unsqueeze(-1)).view(*new_context_layer_shape)
+            else:
+                context_layer = context_flat * gate
+        else:
+            context_layer = context_flat
 
         outputs = (context_layer, attention_probs) if output_attentions else (context_layer,)
 
@@ -226,24 +346,69 @@ class BertSelfAttention(nn.Module):
 
 
 class BertSelfOutput(nn.Module):
-    def __init__(self, config):
+    def __init__(self, config, is_cross_attention=False, layer_num=None):
         super().__init__()
         self.dense = nn.Linear(config.hidden_size, config.hidden_size)
         self.LayerNorm = nn.LayerNorm(config.hidden_size, eps=config.layer_norm_eps)
         self.dropout = nn.Dropout(config.hidden_dropout_prob)
 
+        gate_layers = getattr(config, "cross_norm_gate_layers", None)
+        layer_active = gate_layers is None or (layer_num is not None and layer_num in gate_layers)
+        self.use_cross_norm_gate = (
+            bool(is_cross_attention)
+            and bool(getattr(config, "cross_norm_gate", False))
+            and layer_active
+        )
+        if self.use_cross_norm_gate:
+            g_min = float(getattr(config, "cross_norm_gate_min", 0.05))
+            g_max = float(getattr(config, "cross_norm_gate_max", 0.50))
+            init_g = float(getattr(config, "cross_norm_gate_init", 0.10))
+            if not (0.0 <= g_min < init_g < g_max <= 1.0):
+                raise ValueError(
+                    f"Require 0.0 <= g_min < init_g < g_max <= 1.0, got {(g_min, init_g, g_max)}"
+                )
+            ratio = (init_g - g_min) / (g_max - g_min)
+            init_logit = math.log(ratio / (1.0 - ratio))
+            self.cross_norm_gate_min = g_min
+            self.cross_norm_gate_max = g_max
+            self.cross_norm_gate_ln = nn.LayerNorm(
+                config.hidden_size, eps=config.layer_norm_eps, elementwise_affine=False
+            )
+            self.cross_norm_gate_logit = nn.Parameter(
+                torch.tensor(init_logit, dtype=torch.float32)
+            )
+
+    def get_cross_norm_gate_value(self):
+        if not self.use_cross_norm_gate:
+            return None
+        return self.cross_norm_gate_min + (
+            self.cross_norm_gate_max - self.cross_norm_gate_min
+        ) * torch.sigmoid(self.cross_norm_gate_logit)
+
     def forward(self, hidden_states, input_tensor):
         hidden_states = self.dense(hidden_states)
+        if self.use_cross_norm_gate:
+            hidden_states = self.cross_norm_gate_ln(hidden_states)
+            hidden_states = self.dropout(hidden_states)
+            gate = self.get_cross_norm_gate_value().to(
+                dtype=hidden_states.dtype, device=hidden_states.device
+            )
+            hidden_states = self.LayerNorm(
+                (1.0 - gate) * input_tensor + gate * hidden_states
+            )
+            return hidden_states
         hidden_states = self.dropout(hidden_states)
         hidden_states = self.LayerNorm(hidden_states + input_tensor)
         return hidden_states
 
 
 class BertAttention(nn.Module):
-    def __init__(self, config, is_cross_attention=False):
+    def __init__(self, config, is_cross_attention=False, layer_num=None):
         super().__init__()
-        self.self = BertSelfAttention(config, is_cross_attention)
-        self.output = BertSelfOutput(config)
+        self.self = BertSelfAttention(config, is_cross_attention, layer_num=layer_num)
+        self.output = BertSelfOutput(
+            config, is_cross_attention=is_cross_attention, layer_num=layer_num
+        )
         self.pruned_heads = set()
 
     def prune_heads(self, heads):
@@ -273,6 +438,7 @@ class BertAttention(nn.Module):
         encoder_attention_mask=None,
         past_key_value=None,
         output_attentions=False,
+        cross_attn_prompt_bias=None,
     ):
         self_outputs = self.self(
             hidden_states,
@@ -282,6 +448,7 @@ class BertAttention(nn.Module):
             encoder_attention_mask,
             past_key_value,
             output_attentions,
+            cross_attn_prompt_bias=cross_attn_prompt_bias,
         )
         attention_output = self.output(self_outputs[0], hidden_states)
         outputs = (attention_output,) + self_outputs[1:]  # add attentions if we output them
@@ -323,10 +490,14 @@ class BertLayer(nn.Module):
         self.config = config
         self.chunk_size_feed_forward = config.chunk_size_feed_forward
         self.seq_len_dim = 1
-        self.attention = BertAttention(config)      
+        self.attention = BertAttention(config, layer_num=layer_num)      
         self.layer_num = layer_num          
         if self.config.add_cross_attention:
-            self.crossattention = BertAttention(config, is_cross_attention=self.config.add_cross_attention)
+            self.crossattention = BertAttention(
+                config,
+                is_cross_attention=self.config.add_cross_attention,
+                layer_num=layer_num,
+            )
         self.intermediate = BertIntermediate(config)
         self.output = BertOutput(config)
 
@@ -340,6 +511,7 @@ class BertLayer(nn.Module):
         past_key_value=None,
         output_attentions=False,
         mode=None,
+        cross_attn_prompt_bias=None,
     ):
         # decoder uni-directional self-attention cached key/values tuple is at positions 1,2
         self_attn_past_key_value = past_key_value[:2] if past_key_value is not None else None
@@ -365,6 +537,7 @@ class BertLayer(nn.Module):
                 encoder_hidden_states,
                 encoder_attention_mask,
                 output_attentions=output_attentions,
+                cross_attn_prompt_bias=cross_attn_prompt_bias,
             )
             attention_output = cross_attention_outputs[0]
             outputs = outputs + cross_attention_outputs[1:-1]  # add cross attentions if we output attention weights                               
@@ -403,6 +576,7 @@ class BertEncoder(nn.Module):
         output_hidden_states=False,
         return_dict=True,
         mode='multimodal',
+        cross_attn_prompt_bias=None,
     ):
         all_hidden_states = () if output_hidden_states else None
         all_self_attentions = () if output_attentions else None
@@ -417,6 +591,11 @@ class BertEncoder(nn.Module):
 
             layer_head_mask = head_mask[i] if head_mask is not None else None
             past_key_value = past_key_values[i] if past_key_values is not None else None
+            layer_cross_bias = (
+                cross_attn_prompt_bias.get(i)
+                if isinstance(cross_attn_prompt_bias, dict)
+                else None
+            )
 
             if self.gradient_checkpointing and self.training:
 
@@ -426,20 +605,25 @@ class BertEncoder(nn.Module):
                     )
                     use_cache = False
 
-                def create_custom_forward(module):
+                def create_custom_forward(module, layer_bias):
                     def custom_forward(*inputs):
-                        return module(*inputs, past_key_value, output_attentions)
+                        return module(
+                            *inputs,
+                            past_key_value,
+                            output_attentions,
+                            mode=mode,
+                            cross_attn_prompt_bias=layer_bias,
+                        )
 
                     return custom_forward
 
                 layer_outputs = torch.utils.checkpoint.checkpoint(
-                    create_custom_forward(layer_module),
+                    create_custom_forward(layer_module, layer_cross_bias),
                     hidden_states,
                     attention_mask,
                     layer_head_mask,
                     encoder_hidden_states,
                     encoder_attention_mask,
-                    mode=mode,
                 )
             else:
                 layer_outputs = layer_module(
@@ -451,6 +635,7 @@ class BertEncoder(nn.Module):
                     past_key_value,
                     output_attentions,
                     mode=mode,
+                    cross_attn_prompt_bias=layer_cross_bias,
                 )
 
             hidden_states = layer_outputs[0]
@@ -562,8 +747,10 @@ class BertPreTrainedModel(PreTrainedModel):
             # cf https://github.com/pytorch/pytorch/pull/5617
             module.weight.data.normal_(mean=0.0, std=self.config.initializer_range)
         elif isinstance(module, nn.LayerNorm):
-            module.bias.data.zero_()
-            module.weight.data.fill_(1.0)
+            if module.bias is not None:
+                module.bias.data.zero_()
+            if module.weight is not None:
+                module.weight.data.fill_(1.0)
         if isinstance(module, nn.Linear) and module.bias is not None:
             module.bias.data.zero_()
 
@@ -684,6 +871,7 @@ class BertModel(BertPreTrainedModel):
         return_dict=None,
         is_decoder=False,
         mode='multimodal',
+        cross_attn_prompt_bias=None,
     ):
         r"""
         encoder_hidden_states  (:obj:`torch.FloatTensor` of shape :obj:`(batch_size, sequence_length, hidden_size)`, `optional`):
@@ -790,6 +978,7 @@ class BertModel(BertPreTrainedModel):
             output_hidden_states=output_hidden_states,
             return_dict=return_dict,
             mode=mode,
+            cross_attn_prompt_bias=cross_attn_prompt_bias if past_key_values_length == 0 else None,
         )
         sequence_output = encoder_outputs[0]
         pooled_output = self.pooler(sequence_output) if self.pooler is not None else None
@@ -845,7 +1034,9 @@ class BertLMHeadModel(BertPreTrainedModel):
         return_logits=False,            
         is_decoder=True,
         reduction='mean',
-        mode='multimodal', 
+        mode='multimodal',
+        prefix_visual_embeds=None,
+        cross_attn_prompt_bias=None,
     ):
         r"""
         encoder_hidden_states  (:obj:`torch.FloatTensor` of shape :obj:`(batch_size, sequence_length, hidden_size)`, `optional`):
@@ -898,6 +1089,7 @@ class BertLMHeadModel(BertPreTrainedModel):
             return_dict=return_dict,
             is_decoder=is_decoder,
             mode=mode,
+            cross_attn_prompt_bias=cross_attn_prompt_bias,
         )
         
         sequence_output = outputs[0]
@@ -935,17 +1127,30 @@ class BertLMHeadModel(BertPreTrainedModel):
         if attention_mask is None:
             attention_mask = input_ids.new_ones(input_shape)
 
+        inputs_embeds = None
         # cut decoder_input_ids if past is used
         if past is not None:
             input_ids = input_ids[:, -1:]
+        elif model_kwargs.get("prefix_visual_embeds") is not None:
+            prefix_visual_embeds = model_kwargs["prefix_visual_embeds"]
+            inputs_embeds = self.bert.embeddings.word_embeddings(input_ids).clone()
+            n_prefix = prefix_visual_embeds.size(1)
+            inputs_embeds[:, 1 : 1 + n_prefix, :] = inputs_embeds[:, 1 : 1 + n_prefix, :] + prefix_visual_embeds
+            input_ids = None
+
+        cross_attn_prompt_bias = None
+        if past is None and model_kwargs.get("cross_attn_prompt_bias") is not None:
+            cross_attn_prompt_bias = model_kwargs["cross_attn_prompt_bias"]
 
         return {
-            "input_ids": input_ids, 
+            "input_ids": input_ids,
+            "inputs_embeds": inputs_embeds,
             "attention_mask": attention_mask, 
             "past_key_values": past,
             "encoder_hidden_states": model_kwargs.get("encoder_hidden_states", None),
             "encoder_attention_mask": model_kwargs.get("encoder_attention_mask", None),
             "is_decoder": True,
+            "cross_attn_prompt_bias": cross_attn_prompt_bias,
         }
 
     def _reorder_cache(self, past, beam_idx):

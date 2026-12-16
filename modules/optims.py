@@ -91,22 +91,26 @@ class LinearWarmupCosineLRScheduler:
 
 def cosine_lr_schedule(optimizer, epoch, max_epoch, init_lr, min_lr):
     """Decay the learning rate"""
-    lr = (init_lr - min_lr) * 0.5 * (
-        1.0 + math.cos(math.pi * epoch / max_epoch)
-    ) + min_lr
+    progress = 0.5 * (1.0 + math.cos(math.pi * epoch / max_epoch))
     for param_group in optimizer.param_groups:
-        param_group["lr"] = lr
+        g_init = float(param_group.get("init_lr", init_lr))
+        g_min = float(param_group.get("min_lr", min_lr))
+        param_group["lr"] = (g_init - g_min) * progress + g_min
 
 
 def warmup_lr_schedule(optimizer, step, max_step, init_lr, max_lr):
     """Warmup the learning rate"""
-    lr = min(max_lr, init_lr + (max_lr - init_lr) * step / max(max_step, 1))
+    frac = step / max(max_step, 1)
     for param_group in optimizer.param_groups:
-        param_group["lr"] = lr
+        g_start = float(param_group.get("warmup_start_lr", init_lr))
+        g_max = float(param_group.get("init_lr", max_lr))
+        param_group["lr"] = min(g_max, g_start + (g_max - g_start) * frac)
 
 
 def step_lr_schedule(optimizer, epoch, init_lr, min_lr, decay_rate):
     """Decay the learning rate"""
-    lr = max(min_lr, init_lr * (decay_rate**epoch))
+    factor = decay_rate**epoch
     for param_group in optimizer.param_groups:
-        param_group["lr"] = lr
+        g_init = float(param_group.get("init_lr", init_lr))
+        g_min = float(param_group.get("min_lr", min_lr))
+        param_group["lr"] = max(g_min, g_init * factor)

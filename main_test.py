@@ -7,6 +7,7 @@ from modules.metrics import compute_scores
 from modules.tester import Tester
 from models.blip import blip_decoder
 from models.rad_dino_visual import add_visual_backbone_args, resolve_visual_backbone_config
+from models.disease_query import add_disease_query_args, resolve_disease_query_config
 from dataset import create_dataset_test 
 from dataset import create_sampler 
 from dataset import create_loader 
@@ -60,7 +61,13 @@ def parse_agrs():
     parser.add_argument('--clip_k', type=int, default=21, help='Number of retrieved reports from database.')
     parser.add_argument('--retrieval_source', type=str, default='clip', choices=['clip', 'medclip'], help='Retrieval feature source for clip_memory: clip (default PromptMRG) or medclip.')
     parser.add_argument('--clip_features_path', type=str, default=None, help='Optional override path to retrieval text features; defaults based on --retrieval_source.')
+    parser.add_argument('--cross_attn_sparse_type', type=str, default='softmax', choices=['softmax', 'entmax15'], help='Cross-attention normalization type.')
+    parser.add_argument('--cross_attn_learnable_temp', action='store_true', default=False, help='Enable learnable per-head temperature for cross-attention.')
+    parser.add_argument('--cross_attn_gate_type', type=str, default='none', choices=['none', 'head', 'channel'], help='Adaptive residual gating type for cross-attention.')
+    parser.add_argument('--cross_attn_gate_scale', type=float, default=2.0, help='Upper bound scale for sigmoid residual gate.')
+    parser.add_argument('--cross_attn_v2_layers', type=str, default='all', help='Comma-separated decoder layer indices for v2 cross-attention, or "all".')
     add_visual_backbone_args(parser)
+    add_disease_query_args(parser)
 
     args = parser.parse_args()
     return args
@@ -70,6 +77,7 @@ def main():
     # parse arguments
     args = parse_agrs()
     visual_cfg = resolve_visual_backbone_config(args)
+    disease_query_cfg = resolve_disease_query_config(args)
 
     utils.init_distributed_mode(args) # from blip
     device = torch.device(args.device)
@@ -98,7 +106,7 @@ def main():
     # build model architecture
     labels_temp = ['[BLA]'] * 18 # for calculate length only
     prompt_temp = ' '.join(labels_temp)+' '
-    model = blip_decoder(args, tokenizer, image_size=args.image_size, prompt=prompt_temp, visual_cfg=visual_cfg)
+    model = blip_decoder(args, tokenizer, image_size=args.image_size, prompt=prompt_temp, visual_cfg=visual_cfg, disease_query_cfg=disease_query_cfg)
     if args.load_pretrained:
         state_dict = torch.load(args.load_pretrained, map_location="cpu")
         model.load_state_dict(state_dict)

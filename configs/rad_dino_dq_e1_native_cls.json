@@ -1,0 +1,35 @@
+{
+  "visual_backbone": {
+    "enabled": true,
+    "type": "rad_dino",
+    "model_name_or_path": "./checkpoints/microsoft/rad-dino",
+    "local_files_only": true,
+    "image_size": 518,
+    "grid_size": 14,
+    "pool_mode": "conv",
+    "output_width": 2048,
+    "freeze_backbone": true,
+    "unfreeze_last_n_layers": 0,
+    "global_pool": "cls",
+    "renormalize_from_imagenet": false,
+    "use_bf16_for_frozen_backbone": true,
+    "max_grad_norm": 1.0
+  },
+  "disease_query": {
+    "enabled": true,
+    "num_queries": 18,
+    "num_classes": 4,
+    "d_model": 512,
+    "nhead": 8,
+    "num_layers": 2,
+    "dim_feedforward": 2048,
+    "dropout": 0.1,
+    "patch_source": "native",
+    "use_self_attn": true,
+    "use_global_residual": true,
+    "retrieval_fusion": "global_concat",
+    "cls_head_type": "per_disease",
+    "inject_to_decoder": false,
+    "decoder_inject_scale": 1.0
+  }
+}

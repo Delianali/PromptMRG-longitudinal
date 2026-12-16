@@ -1,7 +1,7 @@
 # 1. 默认忽略所有文件和目录
 *
 
-# 2. 放行需要上传的目录（后续要新增目录时，按同样格式添加即可）
+# 2. 放行代码、配置、文档和测试所在的目录
 !/configs/
 !/configs/**/
 !/dataset/
@@ -12,6 +12,12 @@
 !/modules/**/
 !/pycocoevalcap/
 !/pycocoevalcap/**/
+!/docs/
+!/docs/**/
+!/scripts/
+!/scripts/**/
+!/tests/
+!/tests/**/
 
 # 3. 放行指定类型的文件（后续要新增类型时，在此添加 !*.后缀）
 !*.py
@@ -24,5 +30,16 @@
 !LICENSE
 !.gitignore
 
-# 4. 明确排除缓存目录（防止被上面的目录规则放行）
+# 4. 实验输出目录仅放行日志和结果报告，保留权重、预测和缓存为本地文件
+!/checkpoints/
+/checkpoints/**
+!/checkpoints/**/
+!/checkpoints/**/*.log
+!/results/
+/results/**
+!/results/**/
+!/results/**/*.log
+!/results/**/*.md
+
+# 5. 明确排除 Python 缓存目录
 **/__pycache__/
