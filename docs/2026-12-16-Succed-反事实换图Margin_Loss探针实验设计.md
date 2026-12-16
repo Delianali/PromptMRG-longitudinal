@@ -53,10 +53,17 @@
 - **Test 集端到端评测（Beam=3，2,058 例）**：`CE_F1`、`Laterality F1`（`left / right / bilateral`）及 NLG 指标（`eval_inference_visual_probe.py`）。
 - **Val 集白盒因果体检（737 例）**：`exp2` 换图特征敏感度与 `exp3` 换图 `laterality / disease` $\Delta\text{NLL}$（`eval_prompt_cross_attn_depth.py`）。
 
-| 模型 / 实验 | `CE_F1` | `Laterality F1` | `bilateral F1` | `exp3 lat ΔNLL` |
-| :--- | :---: | :---: | :---: | :---: |
-| `B0`: `cross_lr5x`（基线） | 0.5102 | 0.6711 | 0.4037 | +0.1587 |
-| `B1`: `cross_lr5x + alpha=2.0`（推理放大上限） | 0.5164 | 0.6879 | 0.460 | — |
-| `V1`: `cross_norm_gate_v1` | 0.5170 | 0.6604 | 0.3394 | *待补充* |
-| `probe-1`: `cross_lr5x + cf_margin` | *训练中* | *训练中* | *训练中* | *训练中* |
-| `probe-2`: `cross_norm_gate_v1 + cf_margin` | *训练中* | *训练中* | *训练中* | *训练中* |
+| 模型 / 实验 | `BLEU_4` | `ROUGE_L` | `CE_F1` | `Laterality F1` *(L / R / Bilat)* | `exp3 lat ΔNLL` | `exp3 dis ΔNLL` |
+| :--- | :---: | :---: | :---: | :---: | :---: | :---: |
+| `B0`: `cross_lr5x`（基线） | 0.1099 | 0.2711 | 0.5102 | 0.6711 *(0.659 / 0.754 / 0.404)* | +0.1587 | +0.0239 |
+| `B1`: `cross_lr5x + alpha=2.0`（推理放大上限） | 0.1139 | 0.2765 | 0.5164 | 0.6879 *(0.677 / 0.765 / 0.460)* | — | — |
+| `V1`: `cross_norm_gate_v1` | 0.1110 | 0.2725 | 0.5170 | 0.6604 *(0.646 / 0.754 / 0.339)* | +0.1558 | +0.0232 |
+| `probe-1`: `cross_lr5x + cf_margin` | 0.1096 | 0.2704 | **0.5202** | **0.6757** *(0.657 / 0.766 / 0.383)* | **+1.1506** | **+0.8304** |
+| `probe-2`: `cross_norm_gate_v1 + cf_margin` | 0.1131 | 0.2728 | **0.5214** | **0.6782** *(0.654 / 0.762 / 0.433)* | **+1.1192** | **+0.8925** |
+
+> 注：以上 `test` 集端到端指标均出自 `eval_inference_visual_probe.py`（`bfloat16`、`beam=3`）；训练日志 `eval_blip`（`fp32`）下 `probe-1` / `probe-2` 的 `test_ce_f1` 分别为 `0.5166` / `0.5229`。
+
+**初步结论**：
+1. 两路探针均在仅 2 个 epoch 内大幅提升 `CE_F1`（`0.5102 → 0.5202`、`0.5170 → 0.5214`，均超过推理放大参照 `B1` 的 `0.5164`）以及换图因果敏感度（`laterality ΔNLL` 提升约 7 倍至 `+1.12~+1.15`，`disease ΔNLL` 提升超 35 倍至 `+0.83~+0.89`），浅中层（0–7 层）也被实质唤醒。
+2. `cross_norm_gate_v1 + cf_margin` 成功堵住了 `v1` 的常数偏置漏洞：`L11` `body h_swap_rel_l2` 从 `0.217` 升至 `0.312`、`delta_cross_swap_rel_l2` 从 `0.590` 升至 `0.676`，`bilateral F1` 从 `0.3394` 回升至 `0.4329`（`+0.0935`），整体 `Laterality F1` 从 `0.6604` 升至 `0.6782`。
+3. 后续可从头联合训练 6 个 epoch，或无缝接入 `DQ-E1 + cross_lr5x` 与纵向双期框架（同步纳入 `temporal` 词与历史图像）。
