@@ -2,12 +2,13 @@
 
 ## 1. 实验背景与动机
 
-在原版 `PromptMRG` 训练流程中，分类分支的 Logit Adjustment 统一读取 [base_probs.json](../data/mimic_cxr/base_probs.json)（统计自全量 MIMIC-CXR 训练集 `N = 270,790`），并在训练损失计算前对第 1 类（`[POS]`）加上 `log(base_probs / max(base_probs))`（强度 $\tau = 1.0$）。
+在原版 `PromptMRG` 训练流程中，分类分支的 Logit Adjustment 统一读取 [base_probs.json](../data/mimic_cxr/base_probs.json)（统计自全量 MIMIC-CXR 训练集 `N = 270,790`），并在训练损失计算前对第 1 类（`[POS]`）加上 `log(base_probs / max(base_probs))`。
 
-核查当前 **Longitudinal-MIMIC** 训练集（`N = 92,374`，[mimic_annotation_promptmrg_longitudinal.json](../data/mimic_cxr/annotations/mimic_annotation_promptmrg_longitudinal.json)）后发现，其病种阳性先验与原版全量数据集存在显著失配：
+核查当前 **Longitudinal-MIMIC** 训练集（`N = 92,374`，[mimic_annotation_promptmrg_longitudinal.json](../data/mimic_cxr/annotations/mimic_annotation_promptmrg_longitudinal.json)）后发现，其病种阳性先验与原版全量数据集存在明显失配：
 - `no finding` 归一化先验从全量集的 **`0.9617`** 降至纵向集的 **`0.4023`**（`0.418×`）；
-- `support devices` 成为最高频阳性类（`37.47%`），导致 `fracture`（`0.632×`）、`pleural other`（`0.655×`）、`lung lesion`（`0.671×`）等尾部类相对比值更低；
-- 同时，前期在 `DQ-E1` 上做的推理期 Logit 校准诊断（[summary.json](../results/analysis_dq_e1_logit_calibration_2026-12-16/summary.json)）显示，原 $\tau = 1.0$ 设定使模型整体偏向“高召回、低精度”，因此本次同步引入 $\tau = 0.75$ 对照组。
+- `support devices` 成为最高频阳性类（`37.47%`），导致 `fracture`（`0.632×`）、`pleural other`（`0.655×`）、`lung lesion`（`0.671×`）等尾部类相对比值发生变化。
+
+为确认使用当前数据集自身先验能否改善单期基线效果，本次仅改变先验文件（严格控制其余超参不变），分别在 **`PromptMRG + RAD-DINO`** 与 **`PromptMRG + RAD-DINO + DQ-E1`** 两个基线上开启一版更换 `base_probs` 的对照实验。
 
 ---
 
@@ -36,20 +37,16 @@
 
 ## 3. 代码与启动脚本改动
 
-- [main_train.py](../main_train.py)：新增向后兼容参数 `--base_probs_path`（默认 `./data/mimic_cxr/base_probs.json`）与 `--logit_adj_tau`（默认 `1.0`），在归一化后执行 `base_probs = np.power(base_probs, args.logit_adj_tau)`（等价于 $\tau \cdot \log(\text{base\_probs})$），并在非默认配置时向 `save_dir` 写出 `base_probs_config.json`。
-- [scripts/run_promptmrg_rad_dino_base_probs.sh](../scripts/run_promptmrg_rad_dino_base_probs.sh)：新增统一启动脚本，保持与既有基线完全一致的训练超参（`CLIP` 检索、`6 epochs`、`batch_size=18`、`init_lr=5e-5`、`cls_weight=4`、`beam_size=3`、`seed=456789`）。
+- [main_train.py](../main_train.py)：新增向后兼容参数 `--base_probs_path`（默认 `./data/mimic_cxr/base_probs.json`）与 `--logit_adj_tau`（默认 `1.0`），并在使用自定义先验时向 `save_dir` 写出 `base_probs_config.json`。
+- [scripts/run_promptmrg_rad_dino_base_probs.sh](../scripts/run_promptmrg_rad_dino_base_probs.sh)：新增统一启动脚本，保持与既有基线完全一致的训练超参（从头训练 `6 epochs`、`CLIP` 检索、`batch_size=18`、`init_lr=5e-5`、`cls_weight=4`、`beam_size=3`、`seed=456789`）。
 
 ---
 
-## 4. 在两个基线上开启的实验矩阵
+## 4. 在两个基线上开启的实验
 
-本次分别在 **`PromptMRG + RAD-DINO`** 与 **`PromptMRG + RAD-DINO + DQ-E1`** 两个基线上开启更换 `base_probs_longitudinal.json` 的对照实验（各包含 $\tau = 1.0$ 与 $\tau = 0.75$ 两个版本）：
-
-| 实验组 | 基线底座 | 先验与 $\tau$ | GPU | 结果目录 / 日志 | Test BLEU-4 | Test ROUGE-L | Test CE-P / R / **CE-F1** | 状态 |
+| 实验组 | 基线底座 | 先验文件 | GPU | 结果目录 / 日志 | Test BLEU-4 | Test ROUGE-L | Test CE-P / R / **CE-F1** | 状态 |
 | :--- | :--- | :--- | :---: | :--- | :---: | :---: | :---: | :---: |
-| 对照 0a | `PromptMRG + RAD-DINO` | 原版 `base_probs.json` ($\tau=1.0$) | — | `results/promptmrg_rad_dino_2026-12-14/` | 0.1082 | 0.2688 | 0.5278 / 0.5514 / **0.5090** | 已完成 |
-| **Exp B1** | `PromptMRG + RAD-DINO` | `base_probs_longitudinal` ($\tau=1.0$) | 4 | `results/promptmrg_rad_dino_long_base_probs_tau1.0_2026-12-16/longitudinal.log` | — | — | — | 训练中 |
-| **Exp B2** | `PromptMRG + RAD-DINO` | `base_probs_longitudinal` ($\tau=0.75$) | 5 | `results/promptmrg_rad_dino_long_base_probs_tau0.75_2026-12-16/longitudinal.log` | — | — | — | 训练中 |
-| 对照 0b | `PromptMRG + RAD-DINO + DQ-E1` | 原版 `base_probs.json` ($\tau=1.0$) | — | `results/promptmrg_rad_dino_dq_ablation_2026-12-15/` | 0.1103 | 0.2725 | 0.5473 / 0.5829 / **0.5335** | 已完成 |
-| **Exp B3** | `PromptMRG + RAD-DINO + DQ-E1` | `base_probs_longitudinal` ($\tau=1.0$) | 6 | `results/promptmrg_rad_dino_dq_e1_long_base_probs_tau1.0_2026-12-16/longitudinal.log` | — | — | — | 训练中 |
-| **Exp B4** | `PromptMRG + RAD-DINO + DQ-E1` | `base_probs_longitudinal` ($\tau=0.75$) | 7 | `results/promptmrg_rad_dino_dq_e1_long_base_probs_tau0.75_2026-12-16/longitudinal.log` | — | — | — | 训练中 |
+| 对照 0a | `PromptMRG + RAD-DINO` | 原版 `base_probs.json` | — | `results/promptmrg_rad_dino_2026-12-14/` | 0.1082 | 0.2688 | 0.5278 / 0.5514 / **0.5090** | 已完成 |
+| **Exp B1** | `PromptMRG + RAD-DINO` | `base_probs_longitudinal.json` | 4 | `results/promptmrg_rad_dino_long_base_probs_tau1.0_2026-12-16/longitudinal.log` | — | — | — | 训练中 |
+| 对照 0b | `PromptMRG + RAD-DINO + DQ-E1` | 原版 `base_probs.json` | — | `results/promptmrg_rad_dino_dq_ablation_2026-12-15/` | 0.1103 | 0.2725 | 0.5473 / 0.5829 / **0.5335** | 已完成 |
+| **Exp B2** | `PromptMRG + RAD-DINO + DQ-E1` | `base_probs_longitudinal.json` | 6 | `results/promptmrg_rad_dino_dq_e1_long_base_probs_tau1.0_2026-12-16/longitudinal.log` | — | — | — | 训练中 |
