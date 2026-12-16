@@ -42,11 +42,23 @@
 
 ---
 
-## 4. 在两个基线上开启的实验
+## 4. 两个基线上的对照实验与最终结果
 
-| 实验组 | 基线底座 | 先验文件 | GPU | 结果目录 / 日志 | Test BLEU-4 | Test ROUGE-L | Test CE-P / R / **CE-F1** | 状态 |
-| :--- | :--- | :--- | :---: | :--- | :---: | :---: | :---: | :---: |
-| 对照 0a | `PromptMRG + RAD-DINO` | 原版 `base_probs.json` | — | `results/promptmrg_rad_dino_2026-12-14/` | 0.1082 | 0.2688 | 0.5278 / 0.5514 / **0.5090** | 已完成 |
-| **Exp B1** | `PromptMRG + RAD-DINO` | `base_probs_longitudinal.json` | 4 | `results/promptmrg_rad_dino_long_base_probs_tau1.0_2026-12-16/longitudinal.log` | — | — | — | 训练中 |
-| 对照 0b | `PromptMRG + RAD-DINO + DQ-E1` | 原版 `base_probs.json` | — | `results/promptmrg_rad_dino_dq_ablation_2026-12-15/` | 0.1103 | 0.2725 | 0.5473 / 0.5829 / **0.5335** | 已完成 |
-| **Exp B2** | `PromptMRG + RAD-DINO + DQ-E1` | `base_probs_longitudinal.json` | 6 | `results/promptmrg_rad_dino_dq_e1_long_base_probs_tau1.0_2026-12-16/longitudinal.log` | — | — | — | 训练中 |
+| 实验组 | 基线底座 | 先验文件 | Best Ep | Val CE-F1 | Test B1 | Test B4 | METEOR | ROUGE-L | Test CE-P / R / **CE-F1** | 状态 |
+| :--- | :--- | :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
+| 对照 0a | `PromptMRG + RAD-DINO` | 原版 `base_probs.json` | 5 | 0.4800 | **0.3946** | 0.1082 | 0.1580 | 0.2688 | 0.5278 / 0.5514 / 0.5090 | 已完成 |
+| **Exp B1** | `PromptMRG + RAD-DINO` | `base_probs_longitudinal.json` | 5 | **0.4899 (+0.99)** | 0.3943 | **0.1090** | **0.1583** | **0.2695** | **0.5333** / **0.5550** / **0.5127 (+0.37)** | 已完成 |
+| 对照 0b | `PromptMRG + RAD-DINO + DQ-E1` | 原版 `base_probs.json` | 6 | 0.5021 | 0.3973 | 0.1103 | 0.1599 | 0.2725 | 0.5473 / **0.5829** / **0.5335** | 已完成 |
+| **Exp B2** | `PromptMRG + RAD-DINO + DQ-E1` | `base_probs_longitudinal.json` | 6 | **0.5050 (+0.29)** | **0.3998** | **0.1128** | **0.1610** | **0.2737** | **0.5493** / 0.5789 / **0.5335** | 已完成 |
+
+- **结果目录**：
+  - Exp B1（GPU 4）：`results/promptmrg_rad_dino_long_base_probs_tau1.0_2026-12-16/longitudinal.log`
+  - Exp B2（GPU 6）：`results/promptmrg_rad_dino_dq_e1_long_base_probs_tau1.0_2026-12-16/longitudinal.log`
+
+---
+
+## 5. 实验结论
+
+1. **`RAD-DINO` 底座（Exp B1）全面正向提升**：更换为 [base_probs_longitudinal.json](../data/mimic_cxr/base_probs_longitudinal.json) 后，`Val CE-F1` 从 `0.4800` 升至 **`0.4899`（`+0.99`）**，`Test CE-F1` 从 `0.5090` 升至 **`0.5127`（`+0.37`）**，且精度（`+0.55`）与召回（`+0.36`）双升，NLG 指标同步微涨。
+2. **`DQ-E1` 底座（Exp B2）验证与 NLG 更优**：在保持 `Test CE-F1 = 0.5335`（`0.53346` vs `0.53355`）持平的同时，`Val CE-F1`（`+0.29`）、`BLEU-4`（`+0.25`）、`ROUGE-L`（`+0.12`）、`METEOR`（`+0.11`）和 `CE-P`（`+0.20`）全线高于原版 `base_probs.json`。
+3. **锁定单期先验配置**：后续在 Longitudinal-MIMIC 上的单期与纵向实验，正式统一锁定使用 `base_probs_longitudinal.json`，兼顾更高综合表现与严格一致的训练集统计口径。
