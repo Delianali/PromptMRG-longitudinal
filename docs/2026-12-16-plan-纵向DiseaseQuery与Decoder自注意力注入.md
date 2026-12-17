@@ -1,6 +1,6 @@
 # 2026-12-16 · 纵向 Disease Query 与 Decoder Self-Attention 注入实验方案
 
-**创新点一 · 计划阶段**　以 PromptMRG + RAD-DINO + DQ-E1 为单期基线，计划开展 E1、E2、E3 三组实验。
+**创新点一**　以 PromptMRG + RAD-DINO + DQ-E1 为单期基线，比较 E1、E2、E3 三组实验。
 
 同一个病种 Query 贯穿读片和写报告两个环节。读片时，历史报告和历史图像引导 Query 在当前片上核验病灶。写报告时，Decoder 通过对应的硬 Prompt 位置读取该病种的双期视觉证据。
 
@@ -47,17 +47,17 @@ $$
 **用历史表征调整当前 Query。** 将历史信息以残差形式加到基础 Query 上，再用共享的两层 Disease Query Transformer 读取当前原生 Patch $V_c$。
 
 $$
-Q_c=Q_0+m\alpha W_hH,\qquad C=\operatorname{DQ}(Q_c,V_c)
+Q_c=Q_0+\alpha W_hH,\qquad C=\operatorname{DQ}(Q_c,V_c)
 $$
 
-$m$ 表示该样本是否有有效历史，$\alpha$ 控制历史引导强度。当前片只做一次 DQ 读取。与单期模型相比，改变的是查询当前片时的初始 Query。模型继续用 $C$、当前全局视觉残差和 CLIP 检索特征预测 18 个四分类硬 Prompt。E1 中，纵向信息通过这 18 个分类结果影响报告生成。[现有 Disease Query 结构](../models/disease_query.py#L393)
+$\alpha$ 为可学习的历史引导强度，初值为 0.02。调整后的 Query 读取一次当前片，再结合当前全局视觉残差和 CLIP 检索特征预测 18 个四分类硬 Prompt。E1 通过这 18 个分类结果将纵向信息传给 Decoder。
 
 ## 三、E2 / E3 · 把纵向视觉信息写入 Self-Attention
 
 将同一病种的当前表征、历史表征和有向差分投影为一个向量，得到与 18 个硬 Prompt 一一对应的纵向表征。
 
 $$
-D_i=mW_d[C_i\,;\,H_i\,;\,C_i-H_i],\qquad D\in\mathbb{R}^{18\times512}
+D_i=W_d[C_i\,;\,H_i\,;\,C_i-H_i],\qquad D\in\mathbb{R}^{18\times512}
 $$
 
 $C_i-H_i$ 是包含历史语义的特征差。是否学到好转、恶化等方向，需要从生成结果验证。
@@ -74,16 +74,22 @@ $C_i-H_i$ 是包含历史语义的特征差。是否学到好转、恶化等方�
 
 **E3 进一步改变关注的位置。** 同一份双期特征还参与计算积液位置的 Key，使下一词预测有机会根据当前文本和病种证据选择对应位置。E3 相对 E2 的唯一结构增量是 Key 投影。
 
-首轮建议在各层使用全部注意力头，将增量投影到 768 维后按原有 12 个头拆分。K/V 增量投影采用零初始化，缩放系数取非零初值。自回归推理时，首次处理 Prompt 就把增强后的 K/V 写入缓存，后续生成直接复用。
+各层都将增量投影到 768 维，按原有 12 个头拆分。K/V 增量投影零初始化，缩放系数初值为 1。推理时只在首次处理 Prompt 时注入，后续直接复用缓存。[E2 与 E3 的区别](./2026-12-16-trial-纵向DiseaseQuery注入Self-Attention的Key与Value.md)
 
 ## 四、对照与判断标准
 
 E0 采用 `DQ-E1 + base_probs_longitudinal.json`，CLIP 检索 $K=21$，Beam Size 为 3。已有 Test 结果为 BLEU-4 **0.1128**、METEOR **0.1610**、ROUGE-L **0.2737**、CE-F1 **0.5335**。[单期基线结果](../results/promptmrg_rad_dino_dq_e1_long_base_probs_tau1.0_2026-12-16/longitudinal.best.json)
 
 - **E1 对 E0**　重点看 Prompt Example-F1、报告 CE-P/R/F1，以及历史明确阴性转当前阳性的召回率、历史阳性转当前明确阴性后仍误报阳性的比例。未提及和不确定单列。
-- **E2 对 E1**　重点看 BLEU-4、METEOR、ROUGE-L 与 CE-F1。若从 E1 最佳权重续训 E2/E3，同步做等步数的 E1 续训对照，控制额外训练带来的影响。
+- **E2 对 E1**　重点看 BLEU-4、METEOR、ROUGE-L 与 CE-F1。
 - **E3 对 E2**　比较对应病种位置的注意力和生成报告的病种—变化方向匹配 F1。固定当前图像和硬 Prompt，打乱 $D$ 的病种顺序，观察正确比较描述是否减少。注意力变化仅作辅助解释。
 
 首轮沿用 $\mathcal L=\mathcal L_{\mathrm{LM}}+4\mathcal L_{\mathrm{cls}}$。E2/E3 在投影前对 $C,H$ 使用 `detach()`，让生成损失训练纵向投影和 Decoder，分类损失训练上游 DQ。三组统一按验证集 CE-F1 选择 checkpoint。
 
-**历史输入的时间约束**　按 DICOM 的 `StudyDate + StudyTime` 核查，Train、Val、Test 分别有 3,765、18、75 对历史检查时间晚于或等于当前检查。首轮保留这些当前样本，并将其 $m$ 置零，关闭两处历史增量。纵向变化指标只统计历史检查严格早于当前检查的配对。[配对数据说明](../../REVTAF/docs/纵向数据集2026-12-03.md)
+## 五、首轮运行设置
+
+- 直接使用 `mimic_annotation_promptmrg_longitudinal.json` 的原始配对。训练、验证、测试分别为 92,374、737、2,058 对，全部读取配套图像和报告的 MedCLIP 句向量，不按时间筛选。
+- E1、E2、E3 分别使用 GPU 4、5、6，按相同初始配置独立训练 6 个 epoch。随机种子 456789，batch size 18，初始学习率 $5\times10^{-5}$。
+- 沿用 E0 的训练流程。训练时用标注硬 Prompt，生成时用预测硬 Prompt。类别先验从 `base_probs_longitudinal.json` 初始化，每轮验证后用验证集标签和预测更新。
+- 训练日志记录文本指标和报告 CE 指标。Prompt、注意力和变化方向的分析需在选出 checkpoint 后另做。
+- [启动脚本](../scripts/run_promptmrg_rad_dino_base_probs.sh) 的模式分别为 `long_dq_e1`、`long_dq_e2`、`long_dq_e3`。日志位于 `results/promptmrg_rad_dino_long_dq_e{1,2,3}_2026-12-16/longitudinal.log`。

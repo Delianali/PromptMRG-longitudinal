@@ -3,6 +3,29 @@
 - **底座**：`PromptMRG + RAD-DINO (518×518)` + `DQ-E1`（单期基线：Prompt `Example-F1 = 0.5579`，报告 `CE-F1 = 0.5335`）
 - **数据集**：MIMIC-CXR Longitudinal（Train `92,374` / Val `737` / Test `2,058`，均含 `context_image`、`context_report`、`context_label` 与 `rc5_labels`）
 
+## Step 1 实验结果（2026-12-17）
+
+**DQ-kNN v1 判定为 `failed`，双记忆方案保留 `plan`。** 本次只测试了单期模型的群体检索记忆。个体历史记忆（BiDQ-Static、BiDQ-Refined）和两种记忆联合使用的效果（BiDQ-DualMem）尚未验证。
+
+[DQ-kNN v1](../configs/rad_dino_dq_knn_v1.json) 用 RAD-DINO 检索 21 个相似病例，按病种汇总标签，替换原来的 CLIP 检索特征。加入这些信息后，报告的疾病判断精确率和召回率都下降了，CE-F1 从 **0.5335 降到 0.5050**，下降约 **2.86 个百分点**。文本指标也全部下降。
+
+两组均训练 6 轮，按验证集 CE-F1 选取最佳轮次。下表为该轮在 MIMIC-CXR Longitudinal 测试集上的结果（2,058 例，Beam = 3）。差值用未舍入的原始分数计算。
+
+| 指标 | [DQ-E1 基线](../results/promptmrg_rad_dino_dq_ablation_2026-12-15/rad_dino_dq_e1_native_cls_longitudinal.best.json) | [DQ-kNN v1](../results/promptmrg_rad_dino_dq_knn_v1_2026-12-16/longitudinal.best.json) | 相对基线的差值 |
+| --- | ---: | ---: | ---: |
+| 最佳轮次 | 6 | 2 | — |
+| BLEU-1 | 0.3973 | 0.3925 | −0.0048 |
+| BLEU-2 | 0.2400 | 0.2363 | −0.0036 |
+| BLEU-3 | 0.1572 | 0.1539 | −0.0033 |
+| **BLEU-4** | 0.1103 | **0.1067** | **−0.0036** |
+| METEOR | 0.1599 | 0.1519 | −0.0080 |
+| ROUGE-L | 0.2725 | 0.2684 | −0.0042 |
+| CE-P（精确率） | 0.5473 | 0.5223 | −0.0250 |
+| CE-R（召回率） | 0.5829 | 0.5486 | −0.0343 |
+| **CE-F1** | 0.5335 | **0.5050** | **−0.0286** |
+
+[训练日志](../results/promptmrg_rad_dino_dq_knn_v1_2026-12-16/longitudinal.log)中，第 2 轮的验证集 CE-F1 最高，为 0.4859。本次同时启用了特征拼接和 Logit 残差，尚无仅做特征拼接的对照，因此无法单独判断哪一步造成了下降。上游 Prompt F1 和各尾部病种的表现仍需单独评估。
+
 ---
 
 ## 一、 总体定位与核心故事（Dual-Memory Disease Query）
@@ -97,12 +120,12 @@
 
 | 阶段 | 实验代号 | 实验内容 | 对比基线 | 核心验证问题 |
 | :---: | :--- | :--- | :---: | :--- |
-| **Step 1** | `DQ-kNN` | 单期 `DQ-E1` 替换 CLIP 为无泄露 `RAD-DINO` kNN 逐病种先验（先特征拼接，再测叠加 Logit 残差） | `DQ-E1` (`CE-F1 0.5335`) | 群体医学 kNN 先验在单期下能将 Prompt F1 与尾部病种拉高多少 |
+| **Step 1** | `DQ-kNN v1`（`failed`） | 用 RAD-DINO kNN 逐病种先验替换 CLIP，v1 同时启用特征拼接和 Logit 残差，单独拼接待验证 | `DQ-E1` (`CE-F1 0.5335`) | 群体检索先验能否改善 Prompt F1 和尾部病种表现 |
 | **Step 2a** | `BiDQ-Static` | 双期共享原生 patch DQ + `context_label` 状态嵌入 + Prior Dropout（`0.15`），Current 仍用静态 $q_{\text{base}}$ | `DQ-E1` (`0.5335`) | 引入 Prior 图像与历史状态本身的纵向增益 |
 | **Step 2b** | `BiDQ-Refined` | 在 `BiDQ-Static` 上启用 **Prior-Guided Query Refinement**（$q_c^{(0)} = q_{\text{base}} + g_{\text{ref}} \odot \text{LN}(\text{Linear}(r_p))$） | `BiDQ-Static` & `DQ-E1` | 实例自适应 Query 精炼带来的额外准确率与注意力对齐增益 |
 | **Step 3** | `BiDQ-DualMem` | **创新 1 + 创新 4 双记忆合流**（`BiDQ-Refined` + `DQ-kNN`） | `Step 1` & `Step 2b` | 个体纵向记忆与群体 kNN 记忆的互补增益 |
 
-*(注：若在此期间正在进行的 `base_probs_longitudinal.json` 基线对照实验验证有效，则上述实验统一采用更新后的先验与最佳单期基线；否则沿用原 `base_probs.json`。)*
+Step 1 使用原始 `base_probs.json`，与原始 DQ-E1 对照。后续阶段按[先验对照实验结论](./2026-12-16-succeed-更换当前数据集base_probs实验记录.md)采用 `base_probs_longitudinal.json`，对照组也应使用相同先验。
 
 ### 2. 预期代码落点
 - **离线 kNN 构建脚本**：`scripts/build_rad_dino_knn_priors.py`（产出 `data/mimic_cxr/rad_dino_knn_k21_longitudinal.npz`，严格按 `subject_id` 隔离 `train` 自检索）。

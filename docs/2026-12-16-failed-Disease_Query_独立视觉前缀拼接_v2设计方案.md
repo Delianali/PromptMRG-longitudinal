@@ -4,7 +4,30 @@
 - **记录日期**：2026-12-16
 - **代码库与底座**：`PromptMRG` + `RAD-DINO (518×518)` + `bert-base-uncased` 12 层解码器
 - **数据集与检索**：MIMIC-CXR `longitudinal`（train `92,374` / val `737` / test `2,058`），`retrieval_source = clip`，`clip_k = 21`
-- **建议配置文件**：`configs/rad_dino_dq_prefix_v2_concat.json`
+- **实验配置**：[rad_dino_dq_prefix_v2_concat.json](../configs/rad_dino_dq_prefix_v2_concat.json)
+
+## 主实验结果（2026-12-17）
+
+**Exp v2-1 判定为 `failed`。** 第七节要求测试集 CE-F1 和 BLEU-4 同时达标。CE-F1 为 **0.5326**，达到 0.5300 的要求。BLEU-4 为 **0.1114**，低于目标 0.1140。v2-2 和 v2-3 尚未验证。
+
+将视觉特征单独放在硬 Prompt 后面后，报告中的疾病判断比 v1 更接近原始 DQ-E1 基线，CE-F1 从 0.4825 回升到 0.5326。但生成文本与参考报告的措辞重合度下降，BLEU-4 从 v1 的 0.1165 降到 0.1114，只比基线高 0.0011。
+
+三组均训练 6 轮，按验证集 CE-F1 选取最佳轮次。下表为该轮在 MIMIC-CXR Longitudinal 测试集上的结果（2,058 例，Beam = 3）。
+
+| 指标 | [DQ-E1 基线](../results/promptmrg_rad_dino_dq_ablation_2026-12-15/rad_dino_dq_e1_native_cls_longitudinal.best.json) | [Prefix v1](../results/promptmrg_rad_dino_dq_prefix_v1_2026-12-15/longitudinal.log) | [Prefix v2-1](../results/promptmrg_rad_dino_dq_prefix_v2_concat_2026-12-16/rad_dino_dq_prefix_v2_concat_longitudinal.best.json) |
+| --- | ---: | ---: | ---: |
+| 最佳轮次 | 6 | 5 | 5 |
+| BLEU-1 | 0.3973 | 0.4058 | 0.3968 |
+| BLEU-2 | 0.2400 | 0.2487 | 0.2406 |
+| BLEU-3 | 0.1572 | 0.1648 | 0.1584 |
+| **BLEU-4** | 0.1103 | 0.1165 | **0.1114** |
+| METEOR | 0.1599 | 0.1601 | 0.1610 |
+| ROUGE-L | 0.2725 | 0.2765 | 0.2727 |
+| CE-P（精确率） | 0.5473 | 0.5193 | 0.5529 |
+| CE-R（召回率） | 0.5829 | 0.5072 | 0.5726 |
+| **CE-F1** | 0.5335 | 0.4825 | **0.5326** |
+
+[v2-1 训练日志](../results/promptmrg_rad_dino_dq_prefix_v2_concat_2026-12-16/rad_dino_dq_prefix_v2_concat_longitudinal.log)中，第 5 轮的验证集 CE-F1 最高，为 0.5103。
 
 ---
 
@@ -232,7 +255,7 @@ DISEASE_SLOT_NAMES_18 = [
 | :--- | :---: | :---: | :---: | :---: | :---: | :--- |
 | **DQ-E1（基线）** | 无 | — | — | — | `1.0` | 上游强分类基线（`CE-F1=0.5335, BLEU-4=0.1103`） |
 | **v1（历史对照）** | `add` | ✗ | 无 | `0.3` | `1.0` | 历史失败参照（`BLEU-4=0.1165, CE-F1=0.4825`） |
-| **Exp v2-1（主方案）** | **`concat`** | **✓** | **`bert_name`** | **`0.0`** | `1.0` | 检验是否同时保住 `CE-F1 ≈ 0.533+` 并拿回高 NLG |
+| **Exp v2-1（主方案，`failed`）** | **`concat`** | **✓** | **`bert_name`** | **`0.0`** | `1.0` | CE-F1 达标，BLEU-4 未达标 |
 | **Exp v2-2（协同增强）** | **`concat`** | **✓** | **`bert_name`** | **`0.0`** | **`5.0`** | 检验高 LR Cross-Attention 与 DQ 视觉前缀的叠加增益 |
 | **Exp v2-3（按需消融）** | `concat` | `✗` 或 `random` | `random` / `bert_name` | `0.0` | `1.0` | 若 v2-1 某项不如预期，定位 `detach` 与语义初始化的贡献 |
 
