@@ -1,5 +1,7 @@
 # 2026-12-16 · 纵向 Disease Query 如何进入 Self-Attention？（E2 / E3）
 
+**探索中 · 2026-12-17 更新**　E2、E3 已完成首轮训练。下一步用 [E4 病种级进展监督](./2026-12-17-trail-纵向DiseaseQuery病种级进展监督E4.md) 检查双期特征能否更准确地表达变化方向。
+
 假设上次检查有中等量左侧胸腔积液，这次只剩少量。Decoder 正在补全下面这句话。
 
 > The left pleural effusion has …
@@ -58,4 +60,17 @@ $$
 | E2 · 仅 V | 把双期证据放入对应位置的 Value | 相比 E1，报告能否更准确地写出变化？ |
 | E3 · K + V | 在 E2 上增加 Key 投影 | 相比 E2，模型能否把变化写到正确的病种上？ |
 
-三组都报告 BLEU-4、ROUGE-L 和 CE-F1。另看**病种与变化方向同时匹配的 F1**。例如参考报告写“肺水肿好转、胸腔积液增多”，模型却写“肺水肿增多、胸腔积液好转”，即使两个病种和两个变化词都出现了，两组对应关系也都应判错。
+还要检查**病种和变化方向是否配对正确**。例如参考报告写“肺水肿好转、胸腔积液增多”，模型却写“肺水肿增多、胸腔积液好转”，两组对应关系都应判错。
+
+## 5. 首轮结果与待验证的问题
+
+按验证集 CE-F1 选模，以下为同一测试集 2,058 例的报告指标。
+
+| 实验 | BLEU-4 | METEOR | ROUGE-L | CE-F1 |
+| --- | ---: | ---: | ---: | ---: |
+| [E0 单期](../results/promptmrg_rad_dino_dq_e1_long_base_probs_tau1.0_2026-12-16/longitudinal.best.json) | 0.1128 | 0.1610 | 0.2737 | 0.5335 |
+| [E1 纵向 DQ](../results/promptmrg_rad_dino_long_dq_e1_2026-12-16/longitudinal.best.json) | 0.1118 | 0.1616 | 0.2726 | 0.5303 |
+| [E2 仅 V](../results/promptmrg_rad_dino_long_dq_e2_2026-12-16/longitudinal.best.json) | 0.1099 | 0.1591 | 0.2706 | 0.5341 |
+| [E3 K/V](../results/promptmrg_rad_dino_long_dq_e3_2026-12-16/longitudinal.best.json) | 0.1101 | 0.1618 | 0.2724 | 0.5340 |
+
+E3 相比 E2 的三项文本指标均有回升，临床 F1 基本持平。固定 E3 权重和硬 Prompt，在 737 例验证集上关闭 K/V 增量后，CE-F1 从 0.5153 降到 0.5029。两者差值的患者级配对 95% 区间为 $[-0.0042, 0.0300]$。目前仍需验证 Key 是否帮助模型选对病种，以及模型能否写对该病种的变化方向。[强度消融](../results/analysis_long_dq_val_2026-12-17/metrics.csv) · [逐例对照](../results/analysis_long_dq_val_2026-12-17/review.html)

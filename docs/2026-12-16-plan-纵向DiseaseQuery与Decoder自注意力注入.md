@@ -74,7 +74,7 @@ $C_i-H_i$ 是包含历史语义的特征差。是否学到好转、恶化等方�
 
 **E3 进一步改变关注的位置。** 同一份双期特征还参与计算积液位置的 Key，使下一词预测有机会根据当前文本和病种证据选择对应位置。E3 相对 E2 的唯一结构增量是 Key 投影。
 
-各层都将增量投影到 768 维，按原有 12 个头拆分。K/V 增量投影零初始化，缩放系数初值为 1。推理时只在首次处理 Prompt 时注入，后续直接复用缓存。[E2 与 E3 的区别](./2026-12-16-trial-纵向DiseaseQuery注入Self-Attention的Key与Value.md)
+各层都将增量投影到 768 维，按原有 12 个头拆分。K/V 增量投影零初始化，缩放系数初值为 1。推理时只在首次处理 Prompt 时注入，后续直接复用缓存。[E2 与 E3 的区别及首轮结果](./2026-12-16-ongoing-纵向DiseaseQuery注入Self-Attention的Key与Value.md)
 
 ## 四、对照与判断标准
 
@@ -93,3 +93,7 @@ E0 采用 `DQ-E1 + base_probs_longitudinal.json`，CLIP 检索 $K=21$，Beam Siz
 - 沿用 E0 的训练流程。训练时用标注硬 Prompt，生成时用预测硬 Prompt。类别先验从 `base_probs_longitudinal.json` 初始化，每轮验证后用验证集标签和预测更新。
 - 训练日志记录文本指标和报告 CE 指标。Prompt、注意力和变化方向的分析需在选出 checkpoint 后另做。
 - [启动脚本](../scripts/run_promptmrg_rad_dino_base_probs.sh) 的模式分别为 `long_dq_e1`、`long_dq_e2`、`long_dq_e3`。日志位于 `results/promptmrg_rad_dino_long_dq_e{1,2,3}_2026-12-16/longitudinal.log`。
+
+## 六、2026-12-17 · E4 病种级进展监督
+
+E4 沿用 E3 的 K/V 注入方式，增加能回传到两期 Disease Query 的进展分类损失。[实验动机、设计与评价方法](./2026-12-17-trail-纵向DiseaseQuery病种级进展监督E4.md) · [训练日志](../results/promptmrg_rad_dino_long_dq_e4_2026-12-17/longitudinal.log)
