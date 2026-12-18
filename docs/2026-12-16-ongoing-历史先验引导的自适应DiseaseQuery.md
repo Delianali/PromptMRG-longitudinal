@@ -19,7 +19,7 @@ MIMIC-CXR Longitudinal 包含 92,374 例训练样本、737 例验证样本和 2,
 | [E2 纵向 DQ + V](../results/promptmrg_rad_dino_long_dq_e2_2026-12-16/longitudinal.best.json) | 6 | 0.5127 | 0.1099 | 0.1591 | 0.2706 | 0.5496 | 0.5824 | 0.5341 |
 | [E3 纵向 DQ + K/V](../results/promptmrg_rad_dino_long_dq_e3_2026-12-16/longitudinal.best.json) | 5 | 0.5153 | 0.1101 | 0.1618 | 0.2724 | 0.5502 | 0.5825 | 0.5340 |
 
-**纵向 E1 与单期 E0 的比较。** 验证集 CE-F1 提高了 0.68 个百分点，测试集却下降了 0.31 个百分点（按原始值计算），精确率和召回率均略降。本轮没有观察到报告 CE-F1 的测试集收益。[E2、E3](./2026-12-16-ongoing-纵向DiseaseQuery注入Self-Attention的Key与Value.md) 还改了 Decoder 的 Self-Attention，成绩与 E0 接近，不能把差值归因于 Query 精炼。
+**纵向 E1 与单期 E0 的比较。** 验证集 CE-F1 提高了 0.68 个百分点，测试集却下降了 0.31 个百分点（按原始值计算），精确率和召回率均略降。本轮没有观察到报告 CE-F1 的测试集收益。[E2、E3](./2026-12-16-succeed-纵向DiseaseQuery注入Self-Attention的Key与Value.md) 还改了 Decoder 的 Self-Attention，成绩与 E0 接近，不能把差值归因于 Query 精炼。
 
 **原方案还缺一组对照。** 纵向 E1 没有使用下文的 `context_label` 状态嵌入、逐病种逐维门控、Prior Dropout 或跨期差分分类头。单期 E0 也没有读取旧片。要测精炼本身的增益，需要固定双期输入、融合头和训练设置，仅切换当前 Query 是否接受历史更新，比较 `BiDQ-Static` 与 `BiDQ-Refined`。报告 CE-F1 也不能代替上游 Prompt F1 或病灶对齐评估。
 
@@ -31,7 +31,7 @@ MIMIC-CXR Longitudinal 包含 92,374 例训练样本、737 例验证样本和 2,
 
 对 [RC5 验证标注](../data/mimic_cxr/annotations/rc5_labels/val/findings.jsonl)的前期统计覆盖 917 例、每例 13 个病种。其中 10.7% 的病种槽位有显式纵向表述，3.6% 有方向性变化。该统计使用的标注范围与上表 737 例模型验证集不同。
 
-因此，18 个硬 Prompt 只预测本期的 `[BLA]/[POS]/[NEG]/[UNC]`。好转、稳定和恶化可作为双期特征的辅助监督，由 Decoder 决定是否写出对比。[E4 病种级进展监督](./2026-12-17-trail-纵向DiseaseQuery病种级进展监督E4.md)记录了这一方向的后续设计。
+因此，18 个硬 Prompt 只预测本期的 `[BLA]/[POS]/[NEG]/[UNC]`。好转、稳定和恶化可作为双期特征的辅助监督，由 Decoder 决定是否写出对比。[E4 病种级进展监督](./2026-12-17-ongoing-纵向DiseaseQuery病种级进展监督E4.md)记录了这一方向的后续设计。
 
 ### 双期读图与分类
 
