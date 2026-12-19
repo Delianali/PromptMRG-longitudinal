@@ -18,8 +18,8 @@
 
 | 实验标识 | 加载基座 (`model_best.pth`) | 验证目的 | 输出目录 |
 | :--- | :--- | :--- | :--- |
-| `cross_lr5x + cf_margin` | [promptmrg_rad_dino_cross_lr5x_2026-12-14](../results/promptmrg_rad_dino_cross_lr5x_2026-12-14/longitudinal/model_best.pth) | 最干净的控制变量验证（无门控/稀疏结构干扰） | [promptmrg_rad_dino_cross_lr5x_cf_margin_probe_2026-12-16](../results/promptmrg_rad_dino_cross_lr5x_cf_margin_probe_2026-12-16) |
-| `cross_norm_gate_v1 + cf_margin` | [promptmrg_rad_dino_cross_norm_gate_v1_2026-12-15](../results/promptmrg_rad_dino_cross_norm_gate_v1_2026-12-15/longitudinal/model_best.pth) | 堵死归一化门控的常数偏置捷径，拉回侧别 F1 | [promptmrg_rad_dino_cross_norm_gate_v1_cf_margin_probe_2026-12-16](../results/promptmrg_rad_dino_cross_norm_gate_v1_cf_margin_probe_2026-12-16) |
+| `cross_lr5x + cf_margin` | [promptmrg_rad_dino_cross_lr5x_2026-12-14](../../results/promptmrg_rad_dino_cross_lr5x_2026-12-14/longitudinal/model_best.pth) | 最干净的控制变量验证（无门控/稀疏结构干扰） | [promptmrg_rad_dino_cross_lr5x_cf_margin_probe_2026-12-16](../../results/promptmrg_rad_dino_cross_lr5x_cf_margin_probe_2026-12-16) |
+| `cross_norm_gate_v1 + cf_margin` | [promptmrg_rad_dino_cross_norm_gate_v1_2026-12-15](../../results/promptmrg_rad_dino_cross_norm_gate_v1_2026-12-15/longitudinal/model_best.pth) | 堵死归一化门控的常数偏置捷径，拉回侧别 F1 | [promptmrg_rad_dino_cross_norm_gate_v1_cf_margin_probe_2026-12-16](../../results/promptmrg_rad_dino_cross_norm_gate_v1_cf_margin_probe_2026-12-16) |
 
 ---
 
@@ -35,15 +35,15 @@
 
 ## 四、超参数与代码改动
 
-- **探针续训超参**（见 [run_promptmrg_rad_dino_cf_margin_probe.sh](../scripts/run_promptmrg_rad_dino_cf_margin_probe.sh)）：
+- **探针续训超参**（见 [run_promptmrg_rad_dino_cf_margin_probe.sh](../../scripts/run_promptmrg_rad_dino_cf_margin_probe.sh)）：
   - 损失超参：`cf_margin_weight = 0.5`，`cf_margin = 0.5`（nats），`cf_token_scope = laterality_disease`
   - 续训调度：`epochs = 2`，`batch_size = 18`，`init_lr = 2e-5`，`min_lr = 5e-6`，`warmup_lr = 1e-6`，`warmup_steps = 300`
   - Cross-Attention 组：`cross_attn_lr_mult = 5.0`，`cross_attn_min_lr = 2.5e-5`（`cross_norm_gate_v1` 额外保持 `cross_norm_gate_lr_mult = 10.0`）
 - **代码改动清单**：
-  - [models/blip.py](../models/blip.py)：添加侧别/病灶 token mask（`persistent=False` 保证推理兼容）与 `cf_margin` 前向损失计算。
-  - [main_train.py](../main_train.py)：新增 `--cf_margin_weight`、`--cf_margin`、`--cf_token_scope` 参数，打印预训练权重加载匹配日志并保存 `cf_margin_config.json`。
-  - [modules/trainer.py](../modules/trainer.py)：训练日志打印 `loss_cf`、`cf_gap` 与 `cf_lat_gap`。
-  - [tests/test_cf_margin_loss.py](../tests/test_cf_margin_loss.py)：单元测试验证梯度回传、Hinge 饱和与权重键兼容性。
+  - [models/blip.py](../../models/blip.py)：添加侧别/病灶 token mask（`persistent=False` 保证推理兼容）与 `cf_margin` 前向损失计算。
+  - [main_train.py](../../main_train.py)：新增 `--cf_margin_weight`、`--cf_margin`、`--cf_token_scope` 参数，打印预训练权重加载匹配日志并保存 `cf_margin_config.json`。
+  - [modules/trainer.py](../../modules/trainer.py)：训练日志打印 `loss_cf`、`cf_gap` 与 `cf_lat_gap`。
+  - [tests/test_cf_margin_loss.py](../../tests/test_cf_margin_loss.py)：单元测试验证梯度回传、Hinge 饱和与权重键兼容性。
 
 ---
 

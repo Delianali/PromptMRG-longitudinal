@@ -8,24 +8,24 @@
 | --- | --- | --- |
 | E1 · 历史信息只通过本期疾病状态提示传给解码器 | 6 轮，单期 0.5335 → E1 0.5303 | 精确率和召回率均下降。即使积液已经减少，只要仍然存在，提示就可能仍是同一个 `[POS]`，解码器看不到变化幅度。 |
 | E2 · 把双期特征写入自注意力的 V | 6 轮，E2 0.5341，E3 0.5340 | 两者几乎持平。为集中验证一个方向，停止单独推进 E2，保留它作为只注入 V 的对照。 |
-| E3 · 把双期特征同时写入 K 和 V | 10 轮，[B2-10 0.5382](../results/promptmrg_rad_dino_b2_ep10_2026-12-17/longitudinal.best.json) → [E3-10 **0.5515**](../results/promptmrg_rad_dino_long_dq_e3_ep10_2026-12-17/longitudinal.best.json) | 比单期基线提高 **1.34 个百分点**，精确率和召回率均提高，选作后续纵向基线。 |
+| E3 · 把双期特征同时写入 K 和 V | 10 轮，[B2-10 0.5382](../../../results/promptmrg_rad_dino_b2_ep10_2026-12-17/longitudinal.best.json) → [E3-10 **0.5515**](../../../results/promptmrg_rad_dino_long_dq_e3_ep10_2026-12-17/longitudinal.best.json) | 比单期基线提高 **1.34 个百分点**，精确率和召回率均提高，选作后续纵向基线。 |
 
-**如何理解 E3 的收益？** V 决定解码器能读到哪些信息，K 影响它关注哪个病种。10 轮实验验证了[整套 E3 方案](./2026-12-16-succeed-纵向DiseaseQuery注入Self-Attention的Key与Value.md)相对单期基线的收益。没有同为 10 轮的 E2 对照，无法判断额外加入 K 贡献了多少。
+**如何理解 E3 的收益？** V 决定解码器能读到哪些信息，K 影响它关注哪个病种。10 轮实验验证了[整套 E3 方案](../../成功实验/2026-12-16-纵向E2与E3的Self-Attention注入对照.md)相对单期基线的收益。没有同为 10 轮的 E2 对照，无法判断额外加入 K 贡献了多少。
 
 ## 一、已完成的历史图文实验
 
-MIMIC-CXR Longitudinal 包含 92,374 例训练样本、737 例验证样本和 2,058 例测试样本。模型以 PromptMRG + RAD-DINO（518×518）和[单期 DQ-E1](./2026-12-15-succeed-DiseaseQuery替换Prompt预测分支.md)为基础，用 18 个疾病 Query 读取 37×37 个原生图像 Patch。
+MIMIC-CXR Longitudinal 包含 92,374 例训练样本、737 例验证样本和 2,058 例测试样本。模型以 PromptMRG + RAD-DINO（518×518）和[单期 DQ-E1](../../成功实验/2026-12-15-单期DQ-E1替换Prompt预测分支.md)为基础，用 18 个疾病 Query 读取 37×37 个原生图像 Patch。
 
-[纵向 E1](./2026-12-16-plan-纵向DiseaseQuery与Decoder自注意力注入.md) 实现了“先读旧片，再用患者历史调整当前 Query”。模型先从[历史报告的 MedCLIP 句向量](../dataset/longitudinal.py)提取病种信息，再读取旧片得到 $H$，用 $Q_c=Q_0+\alpha W_h H$ 读取当前片。两期共享读图层，$\alpha$ 是初值为 0.02 的可学习标量。[实际配置](../results/promptmrg_rad_dino_long_dq_e1_2026-12-16/longitudinal/disease_query_config.json) · [前向实现](../models/disease_query.py#L648) · [训练日志](../results/promptmrg_rad_dino_long_dq_e1_2026-12-16/longitudinal.log)
+[纵向 E1](2026-12-16-纵向DiseaseQuery与Decoder自注意力注入.md) 实现了“先读旧片，再用患者历史调整当前 Query”。模型先从[历史报告的 MedCLIP 句向量](../../../dataset/longitudinal.py)提取病种信息，再读取旧片得到 $H$，用 $Q_c=Q_0+\alpha W_h H$ 读取当前片。两期共享读图层，$\alpha$ 是初值为 0.02 的可学习标量。[实际配置](../../../results/promptmrg_rad_dino_long_dq_e1_2026-12-16/longitudinal/disease_query_config.json) · [前向实现](../../../models/disease_query.py#L648) · [训练日志](../../../results/promptmrg_rad_dino_long_dq_e1_2026-12-16/longitudinal.log)
 
-以下各组都使用[纵向训练集类别先验](./2026-12-16-succeed-更换当前数据集base_probs实验记录.md) `base_probs_longitudinal.json` 和 CLIP 检索，训练 6 轮，按验证集 CE-F1 选模。除验证集列外，分数均为测试集报告指标（2,058 例，Beam = 3）。
+以下各组都使用[纵向训练集类别先验](../../成功实验/2026-12-16-更换纵向训练集base_probs.md) `base_probs_longitudinal.json` 和 CLIP 检索，训练 6 轮，按验证集 CE-F1 选模。除验证集列外，分数均为测试集报告指标（2,058 例，Beam = 3）。
 
 | 实验 | 最佳轮次 | 验证集 CE-F1 | BLEU-4 | METEOR | ROUGE-L | CE-P | CE-R | CE-F1 |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| [E0 单期 DQ-E1](../results/promptmrg_rad_dino_dq_e1_long_base_probs_tau1.0_2026-12-16/longitudinal.best.json) | 6 | 0.5050 | 0.1128 | 0.1610 | 0.2737 | 0.5493 | 0.5789 | **0.5335** |
-| [E1 纵向 DQ，仅硬 Prompt](../results/promptmrg_rad_dino_long_dq_e1_2026-12-16/longitudinal.best.json) | 5 | 0.5118 | 0.1118 | 0.1616 | 0.2726 | 0.5474 | 0.5759 | **0.5303** |
-| [E2 纵向 DQ + V](../results/promptmrg_rad_dino_long_dq_e2_2026-12-16/longitudinal.best.json) | 6 | 0.5127 | 0.1099 | 0.1591 | 0.2706 | 0.5496 | 0.5824 | 0.5341 |
-| [E3 纵向 DQ + K/V](../results/promptmrg_rad_dino_long_dq_e3_2026-12-16/longitudinal.best.json) | 5 | 0.5153 | 0.1101 | 0.1618 | 0.2724 | 0.5502 | 0.5825 | 0.5340 |
+| [E0 单期 DQ-E1](../../../results/promptmrg_rad_dino_dq_e1_long_base_probs_tau1.0_2026-12-16/longitudinal.best.json) | 6 | 0.5050 | 0.1128 | 0.1610 | 0.2737 | 0.5493 | 0.5789 | **0.5335** |
+| [E1 纵向 DQ，仅硬 Prompt](../../../results/promptmrg_rad_dino_long_dq_e1_2026-12-16/longitudinal.best.json) | 5 | 0.5118 | 0.1118 | 0.1616 | 0.2726 | 0.5474 | 0.5759 | **0.5303** |
+| [E2 纵向 DQ + V](../../../results/promptmrg_rad_dino_long_dq_e2_2026-12-16/longitudinal.best.json) | 6 | 0.5127 | 0.1099 | 0.1591 | 0.2706 | 0.5496 | 0.5824 | 0.5341 |
+| [E3 纵向 DQ + K/V](../../../results/promptmrg_rad_dino_long_dq_e3_2026-12-16/longitudinal.best.json) | 5 | 0.5153 | 0.1101 | 0.1618 | 0.2724 | 0.5502 | 0.5825 | 0.5340 |
 
 E0 是本组的单期基线，也称 B2。纵向 E1 相比 E0，验证集 CE-F1 提高了 0.68 个百分点，测试集却下降了 0.31 个百分点（按原始值计算）。
 
@@ -37,9 +37,9 @@ E0 是本组的单期基线，也称 B2。纵向 E1 相比 E0，验证集 CE-F1 
 
 ### 当前状态与变化方向分开建模
 
-对 [RC5 验证标注](../data/mimic_cxr/annotations/rc5_labels/val/findings.jsonl)的前期统计覆盖 917 例、每例 13 个病种。其中 10.7% 的病种槽位有显式纵向表述，3.6% 有方向性变化。该统计使用的标注范围与上表 737 例模型验证集不同。
+对 [RC5 验证标注](../../../data/mimic_cxr/annotations/rc5_labels/val/findings.jsonl)的前期统计覆盖 917 例、每例 13 个病种。其中 10.7% 的病种槽位有显式纵向表述，3.6% 有方向性变化。该统计使用的标注范围与上表 737 例模型验证集不同。
 
-因此，18 个硬 Prompt 只预测本期的 `[BLA]/[POS]/[NEG]/[UNC]`。后续的 [E4 病种级进展监督](./2026-12-17-failed-纵向DiseaseQuery病种级进展监督E4.md)用好转、稳定和恶化辅助监督双期特征，未提高报告 CE-F1，已标为 `failed`。
+因此，18 个硬 Prompt 只预测本期的 `[BLA]/[POS]/[NEG]/[UNC]`。后续的 [E4 病种级进展监督](../../失败实验/2026-12-17-纵向E4病种级进展监督.md)用好转、稳定和恶化辅助监督双期特征，未提高报告 CE-F1，已标为 `failed`。
 
 ### 双期读图与分类
 
@@ -78,7 +78,7 @@ E0 是本组的单期基线，也称 B2。纵向 E1 相比 E0，验证集 CE-F1 
 
 ## 四、原双记忆方案的后续设想
 
-原方案（`Dual-Memory Bi-DQ`）还计划将跨期特征 $u_i$ 与[创新 4 的 kNN 先验](./2026-12-16-failed-RAD-DINO逐病种kNN软标签先验v1.md) $e_{\text{knn},i}$ 拼接后分类，可选叠加逐病种 Logit 残差。目的是在旧片正常或缺少历史时，检验相似病例能否帮助识别新发病灶。
+原方案（`Dual-Memory Bi-DQ`）还计划将跨期特征 $u_i$ 与[创新 4 的 kNN 先验](../../失败实验/2026-12-16-RAD-DINO逐病种kNN软标签先验v1.md) $e_{\text{knn},i}$ 拼接后分类，可选叠加逐病种 Logit 残差。目的是在旧片正常或缺少历史时，检验相似病例能否帮助识别新发病灶。
 
 **Step 3（`BiDQ-DualMem`）尚未验证。** 单期 kNN v1 使用原始 `base_probs.json`，纵向 E0–E3 使用 `base_probs_longitudinal.json`。若继续联合实验，需统一类别先验，分别与单独的 kNN 和 BiDQ-Refined 对照。
 

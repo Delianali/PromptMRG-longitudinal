@@ -2,9 +2,9 @@
 
 ## 1. 实验背景与动机
 
-在原版 `PromptMRG` 训练流程中，分类分支的 Logit Adjustment 统一读取 [base_probs.json](../data/mimic_cxr/base_probs.json)（统计自全量 MIMIC-CXR 训练集 `N = 270,790`），并在训练损失计算前对第 1 类（`[POS]`）加上 `log(base_probs / max(base_probs))`。
+在原版 `PromptMRG` 训练流程中，分类分支的 Logit Adjustment 统一读取 [base_probs.json](../../data/mimic_cxr/base_probs.json)（统计自全量 MIMIC-CXR 训练集 `N = 270,790`），并在训练损失计算前对第 1 类（`[POS]`）加上 `log(base_probs / max(base_probs))`。
 
-核查当前 **Longitudinal-MIMIC** 训练集（`N = 92,374`，[mimic_annotation_promptmrg_longitudinal.json](../data/mimic_cxr/annotations/mimic_annotation_promptmrg_longitudinal.json)）后发现，其病种阳性先验与原版全量数据集存在明显失配：
+核查当前 **Longitudinal-MIMIC** 训练集（`N = 92,374`，[mimic_annotation_promptmrg_longitudinal.json](../../data/mimic_cxr/annotations/mimic_annotation_promptmrg_longitudinal.json)）后发现，其病种阳性先验与原版全量数据集存在明显失配：
 - `no finding` 归一化先验从全量集的 **`0.9617`** 降至纵向集的 **`0.4023`**（`0.418×`）；
 - `support devices` 成为最高频阳性类（`37.47%`），导致 `fracture`（`0.632×`）、`pleural other`（`0.655×`）、`lung lesion`（`0.671×`）等尾部类相对比值发生变化。
 
@@ -14,7 +14,7 @@
 
 ## 2. `base_probs_longitudinal.json` 生成与先验对比
 
-严格仅基于 Longitudinal-MIMIC `train` 集（`92,374` 例，不涉及 `val/test`），按与原版完全一致的公式统计各病种阳性率 $\text{count}(y_i == 1) / N_{\text{train}}$，保存为 [base_probs_longitudinal.json](../data/mimic_cxr/base_probs_longitudinal.json)。
+严格仅基于 Longitudinal-MIMIC `train` 集（`92,374` 例，不涉及 `val/test`），按与原版完全一致的公式统计各病种阳性率 $\text{count}(y_i == 1) / N_{\text{train}}$，保存为 [base_probs_longitudinal.json](../../data/mimic_cxr/base_probs_longitudinal.json)。
 
 | 索引 | 病种 | 原版 `base_probs`（归一化） | Longitudinal 先验（归一化） | 纵向训练集阳性率 |
 | :---: | :--- | :---: | :---: | :---: |
@@ -37,8 +37,8 @@
 
 ## 3. 代码与启动脚本改动
 
-- [main_train.py](../main_train.py)：新增向后兼容参数 `--base_probs_path`（默认 `./data/mimic_cxr/base_probs.json`）与 `--logit_adj_tau`（默认 `1.0`），并在使用自定义先验时向 `save_dir` 写出 `base_probs_config.json`。
-- [scripts/run_promptmrg_rad_dino_base_probs.sh](../scripts/run_promptmrg_rad_dino_base_probs.sh)：新增统一启动脚本，保持与既有基线完全一致的训练超参（从头训练 `6 epochs`、`CLIP` 检索、`batch_size=18`、`init_lr=5e-5`、`cls_weight=4`、`beam_size=3`、`seed=456789`）。
+- [main_train.py](../../main_train.py)：新增向后兼容参数 `--base_probs_path`（默认 `./data/mimic_cxr/base_probs.json`）与 `--logit_adj_tau`（默认 `1.0`），并在使用自定义先验时向 `save_dir` 写出 `base_probs_config.json`。
+- [scripts/run_promptmrg_rad_dino_base_probs.sh](../../scripts/run_promptmrg_rad_dino_base_probs.sh)：新增统一启动脚本，保持与既有基线完全一致的训练超参（从头训练 `6 epochs`、`CLIP` 检索、`batch_size=18`、`init_lr=5e-5`、`cls_weight=4`、`beam_size=3`、`seed=456789`）。
 
 ---
 
@@ -59,6 +59,6 @@
 
 ## 5. 实验结论
 
-1. **`RAD-DINO` 底座（Exp B1）全面正向提升**：更换为 [base_probs_longitudinal.json](../data/mimic_cxr/base_probs_longitudinal.json) 后，`Val CE-F1` 从 `0.4800` 升至 **`0.4899`（`+0.99`）**，`Test CE-F1` 从 `0.5090` 升至 **`0.5127`（`+0.37`）**，且精度（`+0.55`）与召回（`+0.36`）双升，NLG 指标同步微涨。
+1. **`RAD-DINO` 底座（Exp B1）全面正向提升**：更换为 [base_probs_longitudinal.json](../../data/mimic_cxr/base_probs_longitudinal.json) 后，`Val CE-F1` 从 `0.4800` 升至 **`0.4899`（`+0.99`）**，`Test CE-F1` 从 `0.5090` 升至 **`0.5127`（`+0.37`）**，且精度（`+0.55`）与召回（`+0.36`）双升，NLG 指标同步微涨。
 2. **`DQ-E1` 底座（Exp B2）验证与 NLG 更优**：在保持 `Test CE-F1 = 0.5335`（`0.53346` vs `0.53355`）持平的同时，`Val CE-F1`（`+0.29`）、`BLEU-4`（`+0.25`）、`ROUGE-L`（`+0.12`）、`METEOR`（`+0.11`）和 `CE-P`（`+0.20`）全线高于原版 `base_probs.json`。
 3. **锁定单期先验配置**：后续在 Longitudinal-MIMIC 上的单期与纵向实验，正式统一锁定使用 `base_probs_longitudinal.json`，兼顾更高综合表现与严格一致的训练集统计口径。

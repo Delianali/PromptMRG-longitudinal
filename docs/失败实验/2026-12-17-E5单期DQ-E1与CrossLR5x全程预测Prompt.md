@@ -4,7 +4,7 @@
 
 ## 1. 动机
 
-全程使用标注 Prompt 时，Decoder 很少遇到“参考报告有积液，Prompt 却为 `[BLA]`”的情况。之前的 [Pred Prompt EP2](../results/promptmrg_rad_dino_pred_prompt_ep2_2026-12-15/longitudinal.log) 在第一轮使用标注，第二轮一次性切换到预测，验证集 CE-F1 从 0.4235 降至 0.3572。E5 从第一轮就使用预测，避免中途切换。EP2 没有使用 DQ-E1，仅作背景参考。
+全程使用标注 Prompt 时，Decoder 很少遇到“参考报告有积液，Prompt 却为 `[BLA]`”的情况。之前的 [Pred Prompt EP2](../../results/promptmrg_rad_dino_pred_prompt_ep2_2026-12-15/longitudinal.log) 在第一轮使用标注，第二轮一次性切换到预测，验证集 CE-F1 从 0.4235 降至 0.3572。E5 从第一轮就使用预测，避免中途切换。EP2 没有使用 DQ-E1，仅作背景参考。
 
 ## 2. 实验设计
 
@@ -12,10 +12,10 @@
 
 | 实验 | 第 1–6 轮训练 | 验证和测试 |
 | --- | --- | --- |
-| [已有对照](../results/promptmrg_rad_dino_dq_e1_cross_lr5x_2026-12-15/longitudinal.log) | 100% 标注 Prompt | 预测 Prompt |
+| [已有对照](../../results/promptmrg_rad_dino_dq_e1_cross_lr5x_2026-12-15/longitudinal.log) | 100% 标注 Prompt | 预测 Prompt |
 | E5 | 100% 预测 Prompt | 预测 Prompt |
 
-每个病种取当前分类器在类别先验调整前的 `argmax`，替换 `[DEC]` 后的 18 个位置。真实标签继续监督分类，正文仍用真实报告训练。生成损失不通过离散选择回传到分类头，沿用 $\mathcal L=\mathcal L_{\mathrm{LM}}+4\mathcal L_{\mathrm{cls}}$。[训练实现](../models/blip.py#L396)
+每个病种取当前分类器在类别先验调整前的 `argmax`，替换 `[DEC]` 后的 18 个位置。真实标签继续监督分类，正文仍用真实报告训练。生成损失不通过离散选择回传到分类头，沿用 $\mathcal L=\mathcal L_{\mathrm{LM}}+4\mathcal L_{\mathrm{cls}}$。[训练实现](../../models/blip.py#L396)
 
 - 使用原始纵向划分的全部 92,374 / 737 / 2,058 个样本。单期模型读取当前片和 CLIP 检索特征，不接入历史图文、K/V 增量或 E4 进展监督。
 - 沿用对照的 `base_probs.json`、CLIP Top-21、batch size 18、随机种子 456789 和 Beam 3。预热 2,000 步，基础峰值学习率 $5\times10^{-5}$，仅 Decoder Cross-Attention 峰值为 $2.5\times10^{-4}$。
@@ -59,7 +59,7 @@
 | 未提及 | `[POS]` | 439 / 551（79.67%） |
 | 未提及 | `[BLA]` | 56 / 5,425（1.03%） |
 
-这些数字来自[对照组复测](../results/analysis_e5_prompt_val_2026-12-17/baseline.json)。E5 的六轮报告指标完整，但[逐例分析任务](../results/analysis_e5_prompt_val_2026-12-17/analysis.log)未生成两组配对结果，因此无法据此比较共同漏报位置的补回率。
+这些数字来自[对照组复测](../../results/analysis_e5_prompt_val_2026-12-17/baseline.json)。E5 的六轮报告指标完整，但[逐例分析任务](../../results/analysis_e5_prompt_val_2026-12-17/analysis.log)未生成两组配对结果，因此无法据此比较共同漏报位置的补回率。
 
 ## 4. 复现
 
@@ -71,7 +71,7 @@ EPOCHS=6 BATCH_SIZE=18 bash scripts/run_promptmrg_rad_dino_base_probs.sh 5 \
   dq_e1_cross_lr5x_pred_ep1 data/mimic_cxr/base_probs.json 1.0
 ```
 
-- 标注 Prompt 5×　[训练日志](../results/promptmrg_rad_dino_dq_e1_cross_lr5x_2026-12-15/longitudinal.log) · [配置](../results/promptmrg_rad_dino_dq_e1_cross_lr5x_2026-12-15/longitudinal/visual_backbone_config.json) · [DQ 配置](../results/promptmrg_rad_dino_dq_e1_cross_lr5x_2026-12-15/longitudinal/disease_query_config.json) · [最佳权重](../results/promptmrg_rad_dino_dq_e1_cross_lr5x_2026-12-15/longitudinal/model_best.pth)
-- E5　[训练日志](../results/promptmrg_rad_dino_dq_e1_cross_lr5x_pred_ep1_e5_2026-12-17/longitudinal.log) · [配置](../results/promptmrg_rad_dino_dq_e1_cross_lr5x_pred_ep1_e5_2026-12-17/longitudinal/visual_backbone_config.json) · [DQ 配置](../results/promptmrg_rad_dino_dq_e1_cross_lr5x_pred_ep1_e5_2026-12-17/longitudinal/disease_query_config.json) · [最佳权重](../results/promptmrg_rad_dino_dq_e1_cross_lr5x_pred_ep1_e5_2026-12-17/longitudinal/model_best.pth)
+- 标注 Prompt 5×　[训练日志](../../results/promptmrg_rad_dino_dq_e1_cross_lr5x_2026-12-15/longitudinal.log) · [配置](../../results/promptmrg_rad_dino_dq_e1_cross_lr5x_2026-12-15/longitudinal/visual_backbone_config.json) · [DQ 配置](../../results/promptmrg_rad_dino_dq_e1_cross_lr5x_2026-12-15/longitudinal/disease_query_config.json) · [最佳权重](../../results/promptmrg_rad_dino_dq_e1_cross_lr5x_2026-12-15/longitudinal/model_best.pth)
+- E5　[训练日志](../../results/promptmrg_rad_dino_dq_e1_cross_lr5x_pred_ep1_e5_2026-12-17/longitudinal.log) · [配置](../../results/promptmrg_rad_dino_dq_e1_cross_lr5x_pred_ep1_e5_2026-12-17/longitudinal/visual_backbone_config.json) · [DQ 配置](../../results/promptmrg_rad_dino_dq_e1_cross_lr5x_pred_ep1_e5_2026-12-17/longitudinal/disease_query_config.json) · [最佳权重](../../results/promptmrg_rad_dino_dq_e1_cross_lr5x_pred_ep1_e5_2026-12-17/longitudinal/model_best.pth)
 
-[启动脚本](../scripts/run_promptmrg_rad_dino_base_probs.sh) · [逐例分析脚本](../scripts/eval_e5_prompt.py)
+[启动脚本](../../scripts/run_promptmrg_rad_dino_base_probs.sh) · [逐例分析脚本](../../scripts/eval_e5_prompt.py)

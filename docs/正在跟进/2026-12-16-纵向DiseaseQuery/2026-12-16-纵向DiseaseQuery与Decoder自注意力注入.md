@@ -15,15 +15,15 @@
 
 ### 1. Disease Query 怎样利用患者历史？
 
-单期 DQ-E1 用同一组 18 个可学习 Query 查询所有患者的当前胸片。替换原分类分支后，Test 上游 Prompt Example-F1 从 0.5233 提高到 0.5579，报告 CE-F1 从 0.5090 提高到 0.5335。下一步要验证，患者自己的历史信息能否进一步帮助模型发现残余病灶、识别新发异常，并减少对已消退病灶的误报。[DQ-E1 实验记录](./2026-12-15-succeed-DiseaseQuery替换Prompt预测分支.md)
+单期 DQ-E1 用同一组 18 个可学习 Query 查询所有患者的当前胸片。替换原分类分支后，Test 上游 Prompt Example-F1 从 0.5233 提高到 0.5579，报告 CE-F1 从 0.5090 提高到 0.5335。下一步要验证，患者自己的历史信息能否进一步帮助模型发现残余病灶、识别新发异常，并减少对已消退病灶的误报。[DQ-E1 实验记录](../../成功实验/2026-12-15-单期DQ-E1替换Prompt预测分支.md)
 
 以胸腔积液为例，历史报告中的 “moderate left pleural effusion” 提供了病种、侧别和程度。历史片提供这位患者当时的视觉参照。将二者写入积液 Query 后，模型可以带着上次的发现复查当前片，最终仍由当前片的读出结果预测本期状态。
 
 ### 2. Decoder 怎样在写某个病种时读到它的纵向视觉证据？
 
-同样是当前积液阳性，较前减少、较前增多和基本稳定都对应同一个 `[POS]`。即使分类完全正确，硬 Prompt 也无法表达这三种差别。前期换图实验还发现，固定 Prompt 并换图后，410 个疾病结论相反的位点中，只有 55 个随新图改变。值得检验的是，能否借助 Decoder 已在使用的 Self-Attention，把双期证据直接送到对应的疾病位置。[Decoder 诊断记录](./实验进展梳理_2026-12-16.md)
+同样是当前积液阳性，较前减少、较前增多和基本稳定都对应同一个 `[POS]`。即使分类完全正确，硬 Prompt 也无法表达这三种差别。前期换图实验还发现，固定 Prompt 并换图后，410 个疾病结论相反的位点中，只有 55 个随新图改变。值得检验的是，能否借助 Decoder 已在使用的 Self-Attention，把双期证据直接送到对应的疾病位置。[Decoder 诊断记录](../../阶段总结与汇报/2026-12-16-实验进展梳理.md)
 
-已有探针把各头取平均，再对 18 个 Prompt 位置求和。这个总量无法回答模型写到积液时是否关注积液位置。为此，对 E0 的 128 个随机验证样本做了补充探针，使用当前真实图像、模型预测的硬 Prompt 和参考正文，在预测疾病词首个子词前统计注意力。共匹配 118 份报告中的 456 个疾病词位置。[原探针统计方式](../scripts/eval_promptmrg_attention_bias.py#L373)
+已有探针把各头取平均，再对 18 个 Prompt 位置求和。这个总量无法回答模型写到积液时是否关注积液位置。为此，对 E0 的 128 个随机验证样本做了补充探针，使用当前真实图像、模型预测的硬 Prompt 和参考正文，在预测疾病词首个子词前统计注意力。共匹配 118 份报告中的 456 个疾病词位置。[原探针统计方式](../../../scripts/eval_promptmrg_attention_bias.py#L373)
 
 | Decoder 层（从 0 开始） | 18 个 Prompt 总注意力 | 对应病种位置注意力 | 随机错配期望 | 对应病种在 18 个位置中排名第一的比例 |
 | --- | ---: | ---: | ---: | ---: |
@@ -62,7 +62,7 @@ $$
 
 $C_i-H_i$ 是包含历史语义的特征差。是否学到好转、恶化等方向，需要从生成结果验证。
 
-在 BERT Decoder 的 Self-Attention 中，正文位置 $t$ 通过 $Q_tK_i^\top$ 决定对位置 $i$ 分配多少注意力，再按此权重读取 $V_i$。两个实验都只增强 `[DEC]` 后的 18 个疾病位置，保留原有硬 Prompt 词嵌入、序列长度和当前图像 Cross-Attention。[Self-Attention 实现](../models/med.py#L150)
+在 BERT Decoder 的 Self-Attention 中，正文位置 $t$ 通过 $Q_tK_i^\top$ 决定对位置 $i$ 分配多少注意力，再按此权重读取 $V_i$。两个实验都只增强 `[DEC]` 后的 18 个疾病位置，保留原有硬 Prompt 词嵌入、序列长度和当前图像 Cross-Attention。[Self-Attention 实现](../../../models/med.py#L150)
 
 | 方案 | 疾病位置的 Key | 疾病位置的 Value |
 | --- | --- | --- |
@@ -74,11 +74,11 @@ $C_i-H_i$ 是包含历史语义的特征差。是否学到好转、恶化等方�
 
 **E3 进一步改变关注的位置。** 同一份双期特征还参与计算积液位置的 Key，使下一词预测有机会根据当前文本和病种证据选择对应位置。E3 相对 E2 的唯一结构增量是 Key 投影。
 
-各层都将增量投影到 768 维，按原有 12 个头拆分。K/V 增量投影零初始化，缩放系数初值为 1。推理时只在首次处理 Prompt 时注入，后续直接复用缓存。[E2 与 E3 的区别及首轮结果](./2026-12-16-succeed-纵向DiseaseQuery注入Self-Attention的Key与Value.md)
+各层都将增量投影到 768 维，按原有 12 个头拆分。K/V 增量投影零初始化，缩放系数初值为 1。推理时只在首次处理 Prompt 时注入，后续直接复用缓存。[E2 与 E3 的区别及首轮结果](../../成功实验/2026-12-16-纵向E2与E3的Self-Attention注入对照.md)
 
 ## 四、对照与判断标准
 
-E0 采用 `DQ-E1 + base_probs_longitudinal.json`，CLIP 检索 $K=21$，Beam Size 为 3。已有 Test 结果为 BLEU-4 **0.1128**、METEOR **0.1610**、ROUGE-L **0.2737**、CE-F1 **0.5335**。[单期基线结果](../results/promptmrg_rad_dino_dq_e1_long_base_probs_tau1.0_2026-12-16/longitudinal.best.json)
+E0 采用 `DQ-E1 + base_probs_longitudinal.json`，CLIP 检索 $K=21$，Beam Size 为 3。已有 Test 结果为 BLEU-4 **0.1128**、METEOR **0.1610**、ROUGE-L **0.2737**、CE-F1 **0.5335**。[单期基线结果](../../../results/promptmrg_rad_dino_dq_e1_long_base_probs_tau1.0_2026-12-16/longitudinal.best.json)
 
 - **E1 对 E0**　重点看 Prompt Example-F1、报告 CE-P/R/F1，以及历史明确阴性转当前阳性的召回率、历史阳性转当前明确阴性后仍误报阳性的比例。未提及和不确定单列。
 - **E2 对 E1**　重点看 BLEU-4、METEOR、ROUGE-L 与 CE-F1。
@@ -92,8 +92,8 @@ E0 采用 `DQ-E1 + base_probs_longitudinal.json`，CLIP 检索 $K=21$，Beam Siz
 - E1、E2、E3 分别使用 GPU 4、5、6，按相同初始配置独立训练 6 个 epoch。随机种子 456789，batch size 18，初始学习率 $5\times10^{-5}$。
 - 沿用 E0 的训练流程。训练时用标注硬 Prompt，生成时用预测硬 Prompt。类别先验从 `base_probs_longitudinal.json` 初始化，每轮验证后用验证集标签和预测更新。
 - 训练日志记录文本指标和报告 CE 指标。Prompt、注意力和变化方向的分析需在选出 checkpoint 后另做。
-- [启动脚本](../scripts/run_promptmrg_rad_dino_base_probs.sh) 的模式分别为 `long_dq_e1`、`long_dq_e2`、`long_dq_e3`。日志位于 `results/promptmrg_rad_dino_long_dq_e{1,2,3}_2026-12-16/longitudinal.log`。
+- [启动脚本](../../../scripts/run_promptmrg_rad_dino_base_probs.sh) 的模式分别为 `long_dq_e1`、`long_dq_e2`、`long_dq_e3`。日志位于 `results/promptmrg_rad_dino_long_dq_e{1,2,3}_2026-12-16/longitudinal.log`。
 
 ## 六、2026-12-17 · E4 病种级进展监督
 
-E4 沿用 E3 的 K/V 注入方式，增加能回传到两期 Disease Query 的进展分类损失。[实验动机、设计与评价方法](./2026-12-17-failed-纵向DiseaseQuery病种级进展监督E4.md) · [训练日志](../results/promptmrg_rad_dino_long_dq_e4_2026-12-17/longitudinal.log)
+E4 沿用 E3 的 K/V 注入方式，增加能回传到两期 Disease Query 的进展分类损失。[实验动机、设计与评价方法](../../失败实验/2026-12-17-纵向E4病种级进展监督.md) · [训练日志](../../../results/promptmrg_rad_dino_long_dq_e4_2026-12-17/longitudinal.log)

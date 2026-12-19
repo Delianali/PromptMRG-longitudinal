@@ -12,13 +12,13 @@
 基于前期对 `PromptMRG` 系列模型的白盒因果体检与推理期探测，当前架构在“解码器如何利用视觉信息”上存在三个客观现象：
 
 1. **视觉残差幅值明显偏小**：
-   - 在 [med.py](../models/med.py#L241-L252) 的 `BertSelfOutput` 中，Cross-Attention 采用直接残差相加 `LayerNorm(ΔCross + H_self)`。
+   - 在 [med.py](../../models/med.py#L241-L252) 的 `BertSelfOutput` 中，Cross-Attention 采用直接残差相加 `LayerNorm(ΔCross + H_self)`。
    - 白盒体检数据显示，在 `RAD-DINO CrossLR-5x` 上，文本主干隐状态 `||H_self||` 均值约为 `26–37`（`prompt_all` / `body_all`），而视觉残差 `||ΔCross||` 均值仅为 `2.87`（`body_all`）和 `3.43`（`prompt_all`），相对占比 `||ΔCross|| / ||H_self||` 仅 `0.0966–0.1089`（约 10%）。
    - 权重层面，即使将 Cross-Attention 学习率提高至 `5x`，`crossattention.output.dense.weight` 的全层平均 Frobenius 范数（`15.66`）仍明显低于同层预训练 Self-Attention 的 `attention.output.dense.weight`（`23.36`）。
 2. **浅中层（0–7 层）几乎处于因果空转状态**：
-   - 分层换图因果体检（[eval_prompt_cross_attn_depth.py](../scripts/eval_prompt_cross_attn_depth.py) 的 `exp3`）表明：在 `RAD-DINO CrossLR-5x` 中，将前 4 层（`swap_early_0_3`）或中 4 层（`swap_mid_4_7`）替换为其他样本的图像特征，正文 NLL 几乎没有变化（`1.3550 → 1.3574 / 1.3570`）；只有替换后 4 层（`swap_late_8_11`）时，NLL 才明显上升至 `1.4095`。
+   - 分层换图因果体检（[eval_prompt_cross_attn_depth.py](../../scripts/eval_prompt_cross_attn_depth.py) 的 `exp3`）表明：在 `RAD-DINO CrossLR-5x` 中，将前 4 层（`swap_early_0_3`）或中 4 层（`swap_mid_4_7`）替换为其他样本的图像特征，正文 NLL 几乎没有变化（`1.3550 → 1.3574 / 1.3570`）；只有替换后 4 层（`swap_late_8_11`）时，NLL 才明显上升至 `1.4095`。
 3. **推理期放大实证有效，验证了“视觉信号存在但被压扁”**：
-   - **推理期 `test` 集（2,058 例，Beam=3）实测**（[summary.json](../results/analysis_inference_visual_probe_test_beam3_2026-12-15/summary.json)）：在不改权重、不重训的前提下，仅在推理时将 8–11 层的 `ΔCross` 乘以缩放系数 $\alpha \in \{1.5, 2.0\}$，各项指标稳定正向提升：
+   - **推理期 `test` 集（2,058 例，Beam=3）实测**（[summary.json](../../results/analysis_inference_visual_probe_test_beam3_2026-12-15/summary.json)）：在不改权重、不重训的前提下，仅在推理时将 8–11 层的 `ΔCross` 乘以缩放系数 $\alpha \in \{1.5, 2.0\}$，各项指标稳定正向提升：
 
 | 条件（8–11 层 $\Delta\text{Cross}$ 缩放） | `BLEU_4` | `ROUGE_L` | `METEOR` | `CE_P` | `CE_R` | `CE_F1` | `Laterality F1` *(L / R / Bilat)* |
 | :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
@@ -26,7 +26,7 @@
 | `beam3_alpha_1.5` | **0.1139** | 0.2754 | 0.1616 | 0.5325 | 0.5545 | **0.5127** | 0.6815 *(0.678 / 0.756 / 0.436)* |
 | `beam3_alpha_2.0` | **0.1139** | **0.2765** | **0.1620** | **0.5332** | **0.5619** | **0.5164** | **0.6879** *(0.677 / 0.765 / 0.460)* |
 
-   - 与此同时，在 `val` 集（737 例，Greedy）上测试词表 logits 相减的 VCD 对比解码（[summary.json](../results/analysis_inference_visual_probe_2026-12-15/summary.json)）则出现小幅下降（`CE_F1` 从 `0.4797` 降至 `0.4749 / 0.4747`，`Laterality F1` 从 `0.6639` 降至 `0.6447 / 0.6353`），说明直接在特征空间调节 Cross-Attention 残差占比显著优于词表级对比相减。
+   - 与此同时，在 `val` 集（737 例，Greedy）上测试词表 logits 相减的 VCD 对比解码（[summary.json](../../results/analysis_inference_visual_probe_2026-12-15/summary.json)）则出现小幅下降（`CE_F1` 从 `0.4797` 降至 `0.4749 / 0.4747`，`Laterality F1` 从 `0.6639` 降至 `0.6447 / 0.6353`），说明直接在特征空间调节 Cross-Attention 残差占比显著优于词表级对比相减。
 
 **v1 实验核心目标**：将“提高 Cross-Attention 视觉残差占比”从推理期的静态手动放大，推进为**训练期全 12 层可学习的归一化门控融合**，重点回答两个问题：
 1. 当全 12 层以相同机制和相同起点训练时，前 8 层 Cross-Attention 能否被真正唤醒、产生实质的图像因果贡献；
@@ -37,7 +37,7 @@
 ## 二、 核心方法设计
 
 ### 1. 模块位置与兼容性
-改动仅局限在 [models/med.py](../models/med.py#L241-L252) 的 `BertSelfOutput` 中，且通过配置开关控制（**仅当 `is_cross_attention=True` 且开启 `cross_norm_gate` 时生效**）。默认关闭时与原代码完全等价，确保已有 checkpoint 向后兼容。
+改动仅局限在 [models/med.py](../../models/med.py#L241-L252) 的 `BertSelfOutput` 中，且通过配置开关控制（**仅当 `is_cross_attention=True` 且开启 `cross_norm_gate` 时生效**）。默认关闭时与原代码完全等价，确保已有 checkpoint 向后兼容。
 
 ### 2. 前向计算公式与运算顺序
 对于第 $l \in \{0, 1, \dots, 11\}$ 层解码器中的 Cross-Attention 输出支路：
@@ -94,7 +94,7 @@
 - **空间侧别指标**：`Laterality micro F1` 及 `left / right / bilateral` 逐类 P/R/F1（检验不依赖 Prompt 的纯视觉空间信息是否增强）
 
 ### 3. 白盒因果体检（`val` 737 例）
-复用 [eval_prompt_cross_attn_depth.py](../scripts/eval_prompt_cross_attn_depth.py) 对最佳 checkpoint 做三项白盒核验：
+复用 [eval_prompt_cross_attn_depth.py](../../scripts/eval_prompt_cross_attn_depth.py) 对最佳 checkpoint 做三项白盒核验：
 1. **门控分布检查**：记录最终学到的 $g_0 \sim g_{11}$，对比浅/中/深层的权重分配；
 2. **反事实换图敏感度（`exp2`）**：核查 `delta_cross_swap_l2` 与 `h_swap_l2`，排查模型是否通过向 `LN_no-affine(ΔCross)` 输出与图像无关的“常数偏置向量”来规避门控约束；
 3. **分层因果 NLL 扫描（`exp3`）**：重点检查 `swap_early_0_3` 与 `swap_mid_4_7` 是否从基线的接近 0 变化转为明显的 NLL 惩罚，以及 `laterality` 侧别词的真假图 NLL 降幅是否超过基线 `RAD-DINO CrossLR-5x` 的 `-0.1587`。

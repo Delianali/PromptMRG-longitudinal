@@ -40,7 +40,7 @@ $$
 
 ## 3. E3 为什么还要改 Key？
 
-我们在单期 DQ-E1 上抽查了 128 个验证样本。预测疾病词时，Decoder 后四层分给对应疾病 Prompt 的平均注意力是 **0.93%**，与随机错配期望相同。这提示我们，模型即使经常看 Prompt，也可能在写积液时没有重点看积液位置。[探针数据与统计口径](./2026-12-16-plan-纵向DiseaseQuery与Decoder自注意力注入.md)
+我们在单期 DQ-E1 上抽查了 128 个验证样本。预测疾病词时，Decoder 后四层分给对应疾病 Prompt 的平均注意力是 **0.93%**，与随机错配期望相同。这提示我们，模型即使经常看 Prompt，也可能在写积液时没有重点看积液位置。[探针数据与统计口径](../正在跟进/2026-12-16-纵向DiseaseQuery/2026-12-16-纵向DiseaseQuery与Decoder自注意力注入.md)
 
 E3 沿用 E2 的 Value，再把同一份 $D_i$ 投影到 Key 上。
 
@@ -64,7 +64,7 @@ $$
 
 ## 5. 实验结果
 
-6 轮组包含单期 B2（早期记录中的 E0）、纵向 E1、E2、E3。10 轮组仅比较 B2-10 和 E3-10，均从头训练。两组都沿用[单期基线](./2026-12-17-succeed-基线整理.md)的划分、先验、随机种子和生成参数。
+6 轮组包含单期 B2（早期记录中的 E0）、纵向 E1、E2、E3。10 轮组仅比较 B2-10 和 E3-10，均从头训练。两组都沿用[单期基线](2026-12-17-单期基线-B1-B2-B2-10.md)的划分、先验、随机种子和生成参数。
 
 按验证集报告 CE-F1 选模。从 BLEU-1 到 CE-F1 各列均为选中权重在 2,058 例测试集上的结果。差值按原始精度计算。
 
@@ -108,13 +108,13 @@ $$
 
 ### 现象与可能原因
 
-- **6 轮。** E3 比 B2 的测试集 CE-F1 高 0.06 个百分点，和 E2 几乎相同。固定 E3 权重和硬 Prompt，关闭 K/V 增量后，验证集 CE-F1 从 0.5153 降至 0.5029。开启减关闭的患者级配对 95% 区间为 [−0.0042, 0.0300]，包含零。[强度消融](../results/analysis_long_dq_val_2026-12-17/metrics.csv) · [配对统计](../results/analysis_long_dq_val_2026-12-17/summary.json) · [逐例对照](../results/analysis_long_dq_val_2026-12-17/review.html)
+- **6 轮。** E3 比 B2 的测试集 CE-F1 高 0.06 个百分点，和 E2 几乎相同。固定 E3 权重和硬 Prompt，关闭 K/V 增量后，验证集 CE-F1 从 0.5153 降至 0.5029。开启减关闭的患者级配对 95% 区间为 [−0.0042, 0.0300]，包含零。[强度消融](../../results/analysis_long_dq_val_2026-12-17/metrics.csv) · [配对统计](../../results/analysis_long_dq_val_2026-12-17/summary.json) · [逐例对照](../../results/analysis_long_dq_val_2026-12-17/review.html)
 - **10 轮。** 第 3 至第 10 轮，E3-10 的测试集 CE-F1 均高于同期 B2-10。各自按验证集选模后，精确率高 0.93 个百分点，召回率高 1.94 个百分点。双期特征可能帮助模型识别当前仍存在的病灶。10 轮组同时引入历史输入和 K/V 注入，无法单独归因于 Key 投影。
 - **训练预算。** E3-10 比 E3 的测试集 CE-F1 高 1.75 个百分点，BLEU-4 低 0.0020。总轮数改变了余弦衰减速度，且每种配置只有一个随机种子。
 
 ## 6. 复现与记录
 
-[统一启动脚本](../scripts/run_promptmrg_rad_dino_base_probs.sh)使用下列模式。每次复跑使用新目录。
+[统一启动脚本](../../scripts/run_promptmrg_rad_dino_base_probs.sh)使用下列模式。每次复跑使用新目录。
 
 ```bash
 EPOCHS=6 BATCH_SIZE=18 bash scripts/run_promptmrg_rad_dino_base_probs.sh 5 \
@@ -125,9 +125,9 @@ EPOCHS=10 BATCH_SIZE=18 bash scripts/run_promptmrg_rad_dino_base_probs.sh 4 \
   results/repro_e3_ep10 long_dq_e3 data/mimic_cxr/base_probs_longitudinal.json 1.0
 ```
 
-- E1　[训练日志](../results/promptmrg_rad_dino_long_dq_e1_2026-12-16/longitudinal.log) · [配置](../results/promptmrg_rad_dino_long_dq_e1_2026-12-16/longitudinal/visual_backbone_config.json) · [DQ 配置](../results/promptmrg_rad_dino_long_dq_e1_2026-12-16/longitudinal/disease_query_config.json) · [最佳权重](../results/promptmrg_rad_dino_long_dq_e1_2026-12-16/longitudinal/model_best.pth) · [指标](../results/promptmrg_rad_dino_long_dq_e1_2026-12-16/longitudinal.best.json)
-- E2　[训练日志](../results/promptmrg_rad_dino_long_dq_e2_2026-12-16/longitudinal.log) · [配置](../results/promptmrg_rad_dino_long_dq_e2_2026-12-16/longitudinal/visual_backbone_config.json) · [DQ 配置](../results/promptmrg_rad_dino_long_dq_e2_2026-12-16/longitudinal/disease_query_config.json) · [最佳权重](../results/promptmrg_rad_dino_long_dq_e2_2026-12-16/longitudinal/model_best.pth) · [指标](../results/promptmrg_rad_dino_long_dq_e2_2026-12-16/longitudinal.best.json)
-- E3　[训练日志](../results/promptmrg_rad_dino_long_dq_e3_2026-12-16/longitudinal.log) · [配置](../results/promptmrg_rad_dino_long_dq_e3_2026-12-16/longitudinal/visual_backbone_config.json) · [DQ 配置](../results/promptmrg_rad_dino_long_dq_e3_2026-12-16/longitudinal/disease_query_config.json) · [最佳权重](../results/promptmrg_rad_dino_long_dq_e3_2026-12-16/longitudinal/model_best.pth) · [指标](../results/promptmrg_rad_dino_long_dq_e3_2026-12-16/longitudinal.best.json)
-- E3-10　[训练日志](../results/promptmrg_rad_dino_long_dq_e3_ep10_2026-12-17/longitudinal.log) · [配置](../results/promptmrg_rad_dino_long_dq_e3_ep10_2026-12-17/longitudinal/visual_backbone_config.json) · [DQ 配置](../results/promptmrg_rad_dino_long_dq_e3_ep10_2026-12-17/longitudinal/disease_query_config.json) · [最佳权重](../results/promptmrg_rad_dino_long_dq_e3_ep10_2026-12-17/longitudinal/model_best.pth) · [指标](../results/promptmrg_rad_dino_long_dq_e3_ep10_2026-12-17/longitudinal.best.json)
+- E1　[训练日志](../../results/promptmrg_rad_dino_long_dq_e1_2026-12-16/longitudinal.log) · [配置](../../results/promptmrg_rad_dino_long_dq_e1_2026-12-16/longitudinal/visual_backbone_config.json) · [DQ 配置](../../results/promptmrg_rad_dino_long_dq_e1_2026-12-16/longitudinal/disease_query_config.json) · [最佳权重](../../results/promptmrg_rad_dino_long_dq_e1_2026-12-16/longitudinal/model_best.pth) · [指标](../../results/promptmrg_rad_dino_long_dq_e1_2026-12-16/longitudinal.best.json)
+- E2　[训练日志](../../results/promptmrg_rad_dino_long_dq_e2_2026-12-16/longitudinal.log) · [配置](../../results/promptmrg_rad_dino_long_dq_e2_2026-12-16/longitudinal/visual_backbone_config.json) · [DQ 配置](../../results/promptmrg_rad_dino_long_dq_e2_2026-12-16/longitudinal/disease_query_config.json) · [最佳权重](../../results/promptmrg_rad_dino_long_dq_e2_2026-12-16/longitudinal/model_best.pth) · [指标](../../results/promptmrg_rad_dino_long_dq_e2_2026-12-16/longitudinal.best.json)
+- E3　[训练日志](../../results/promptmrg_rad_dino_long_dq_e3_2026-12-16/longitudinal.log) · [配置](../../results/promptmrg_rad_dino_long_dq_e3_2026-12-16/longitudinal/visual_backbone_config.json) · [DQ 配置](../../results/promptmrg_rad_dino_long_dq_e3_2026-12-16/longitudinal/disease_query_config.json) · [最佳权重](../../results/promptmrg_rad_dino_long_dq_e3_2026-12-16/longitudinal/model_best.pth) · [指标](../../results/promptmrg_rad_dino_long_dq_e3_2026-12-16/longitudinal.best.json)
+- E3-10　[训练日志](../../results/promptmrg_rad_dino_long_dq_e3_ep10_2026-12-17/longitudinal.log) · [配置](../../results/promptmrg_rad_dino_long_dq_e3_ep10_2026-12-17/longitudinal/visual_backbone_config.json) · [DQ 配置](../../results/promptmrg_rad_dino_long_dq_e3_ep10_2026-12-17/longitudinal/disease_query_config.json) · [最佳权重](../../results/promptmrg_rad_dino_long_dq_e3_ep10_2026-12-17/longitudinal/model_best.pth) · [指标](../../results/promptmrg_rad_dino_long_dq_e3_ep10_2026-12-17/longitudinal.best.json)
 
-相关对照见[E4 病种级进展监督](./2026-12-17-failed-纵向DiseaseQuery病种级进展监督E4.md)。
+相关对照见[E4 病种级进展监督](../失败实验/2026-12-17-纵向E4病种级进展监督.md)。
