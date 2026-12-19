@@ -96,4 +96,4 @@ E0 采用 `DQ-E1 + base_probs_longitudinal.json`，CLIP 检索 $K=21$，Beam Siz
 
 ## 六、2026-12-17 · E4 病种级进展监督
 
-E4 沿用 E3 的 K/V 注入方式，增加能回传到两期 Disease Query 的进展分类损失。[实验动机、设计与评价方法](./2026-12-17-ongoing-纵向DiseaseQuery病种级进展监督E4.md) · [训练日志](../results/promptmrg_rad_dino_long_dq_e4_2026-12-17/longitudinal.log)
+E4 沿用 E3 的 K/V 注入方式，增加能回传到两期 Disease Query 的进展分类损失。[实验动机、设计与评价方法](./2026-12-17-failed-纵向DiseaseQuery病种级进展监督E4.md) · [训练日志](../results/promptmrg_rad_dino_long_dq_e4_2026-12-17/longitudinal.log)

@@ -130,4 +130,4 @@ EPOCHS=10 BATCH_SIZE=18 bash scripts/run_promptmrg_rad_dino_base_probs.sh 4 \
 - E3　[训练日志](../results/promptmrg_rad_dino_long_dq_e3_2026-12-16/longitudinal.log) · [配置](../results/promptmrg_rad_dino_long_dq_e3_2026-12-16/longitudinal/visual_backbone_config.json) · [DQ 配置](../results/promptmrg_rad_dino_long_dq_e3_2026-12-16/longitudinal/disease_query_config.json) · [最佳权重](../results/promptmrg_rad_dino_long_dq_e3_2026-12-16/longitudinal/model_best.pth) · [指标](../results/promptmrg_rad_dino_long_dq_e3_2026-12-16/longitudinal.best.json)
 - E3-10　[训练日志](../results/promptmrg_rad_dino_long_dq_e3_ep10_2026-12-17/longitudinal.log) · [配置](../results/promptmrg_rad_dino_long_dq_e3_ep10_2026-12-17/longitudinal/visual_backbone_config.json) · [DQ 配置](../results/promptmrg_rad_dino_long_dq_e3_ep10_2026-12-17/longitudinal/disease_query_config.json) · [最佳权重](../results/promptmrg_rad_dino_long_dq_e3_ep10_2026-12-17/longitudinal/model_best.pth) · [指标](../results/promptmrg_rad_dino_long_dq_e3_ep10_2026-12-17/longitudinal.best.json)
 
-相关对照见[E4 病种级进展监督](./2026-12-17-ongoing-纵向DiseaseQuery病种级进展监督E4.md)。
+相关对照见[E4 病种级进展监督](./2026-12-17-failed-纵向DiseaseQuery病种级进展监督E4.md)。
